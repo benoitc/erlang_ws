@@ -14,6 +14,11 @@ follow [Semantic Versioning](https://semver.org/).
   answered instead of hanging until the caller's timeout, and a
   session closed in that window completes its close handshake instead
   of waiting for the close timeout.
+- The reference server `ws_h1_tcp_server` could refuse connections
+  when many clients connected at once: its listen queue held only 5
+  pending connections, and macOS resets the ones that do not fit. The
+  queue now holds 1024 by default, and the new `backlog` option sets
+  it.
 
 ## [0.5.0] - 2026-08-10
 
