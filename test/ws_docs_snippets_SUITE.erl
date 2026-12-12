@@ -1,5 +1,6 @@
 %% @doc Mechanically verify that every code example in README.md,
-%% `docs/guide.md', and `docs/errors.md' works as written.
+%% `docs/guide.md', `docs/errors.md' and the "Starting the session
+%% yourself" example of `docs/embedding.md' works as written.
 %%
 %% The pattern: each snippet is kept as its own tiny test-only
 %% module (e.g. `snippet_greet_handler'), copied VERBATIM from the
@@ -25,7 +26,8 @@
          guide_limits_snippet/1,
          readme_echo_server_snippet/1,
          readme_echo_client_snippet/1,
-         errors_ws_close_module_snippet/1]).
+         errors_ws_close_module_snippet/1,
+         embedding_start_session_snippet/1]).
 
 all() ->
     [guide_minimal_handler_snippet,
@@ -36,7 +38,8 @@ all() ->
      guide_limits_snippet,
      readme_echo_server_snippet,
      readme_echo_client_snippet,
-     errors_ws_close_module_snippet].
+     errors_ws_close_module_snippet,
+     embedding_start_session_snippet].
 
 init_per_suite(Config) ->
     {ok, _} = application:ensure_all_started(ws),
@@ -225,6 +228,26 @@ errors_ws_close_module_snippet(_Config) ->
     ?assertEqual(true,  ws_close:valid_on_wire(1000)),
     ?assertEqual(false, ws_close:valid_on_wire(1005)),
     ?assertEqual(message_too_big, ws_close:reason_name(1009)).
+
+%% ---------------------------------------------------------------------
+%% docs/embedding.md — "Starting the session yourself"
+%%
+%% The three steps of `ws:accept' done by hand give a working session:
+%% here a server session over a plain socket pair, echoing a frame.
+
+embedding_start_session_snippet(_Config) ->
+    Opts = [binary, {active, false}, {packet, 0}],
+    {ok, L} = gen_tcp:listen(0, [{ip, {127,0,0,1}} | Opts]),
+    {ok, Port} = inet:port(L),
+    {ok, Client} = gen_tcp:connect({127,0,0,1}, Port, Opts),
+    {ok, Server} = gen_tcp:accept(L, 2000),
+    ok = gen_tcp:close(L),
+    {ok, Pid} = snippet_start_session:start_session(
+                  ws_transport_gen_tcp, Server, server, echo_server, #{}),
+    ?assert(is_process_alive(Pid)),
+    ok = gen_tcp:send(Client, ws_frame:encode({text, <<"hi">>}, client)),
+    ?assertEqual({text, <<"hi">>}, recv_one(Client, 2000)),
+    ok = gen_tcp:close(Client).
 
 %% ---------------------------------------------------------------------
 %% helpers

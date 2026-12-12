@@ -8,6 +8,35 @@ release and which can wait.
 No earlier review exists for this repository; this is the first one.
 The next run should update this file instead of starting over.
 
+## Status (2026-12-12, after the maintainer's decisions)
+
+The maintainer asked for F1 to F6 and the other doc work to be done
+before the release.
+
+- F1: fixed in code. Every close frame the session sends passes
+  `ws_close:valid_on_wire/1`; an invalid code goes out as 1002, as the
+  docs said. RFC 6455 §7.4.1 forbids sending 1005, 1006 and 1015.
+  Checking the current IANA registry also showed 1012, 1013 and 1014
+  registered after RFC 6455; they are now accepted.
+- F2: `errors.md` has a "What terminate/2 receives" section; the guide
+  links to it.
+- F3: fixed in code, with one shape as the maintainer chose.
+  `{stop, Reason, State}`, the shape the callback type and the guide
+  document, used to crash the session; it now refuses the connection
+  and calls `terminate/2`. The undocumented `{stop, Reason}` is refused
+  as `{bad_return_value, Return}` (a Changed entry in the CHANGELOG).
+  livery does not return `stop` from `init/2`.
+- F4, F5, F6 and the smaller inaccuracies: fixed in the docs.
+- Done from the structure plan: `docs/concepts.md`,
+  `docs/architecture.md`, `CONTRIBUTING.md`, README trimmed, the
+  embedding transport section rewritten with a tested
+  "Starting the session yourself" snippet, `-spec` on the `ws`
+  wrappers, the clause map in `ws_frame`.
+- Answered: question 1 (validate on send) and question 2
+  (`{stop, Reason, State}` only). Still open: questions 3, 4 and 5.
+- Not done: moving the deflate glue out of `ws_session` (item 6 of the
+  order, only if needed).
+
 ## Summary
 
 - The codebase is small and well cut: 16 modules, 3,106 lines with

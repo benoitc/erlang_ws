@@ -147,6 +147,15 @@ parse_one(P = #ws_parser{buffer = Buf, role = Role,
 
 %% --- handle_frame -----------------------------------------------------
 %%
+%% One clause group per case, in this order:
+%%   - control frames (ping, pong, close): never fragmented;
+%%   - a text or binary frame with FIN set: a whole message;
+%%   - a text or binary frame without FIN: the first fragment, which
+%%     opens `frag_op' / `frag_acc';
+%%   - a continuation frame while a fragment is open: append, and emit
+%%     the message on FIN;
+%%   - a continuation frame with no open fragment: protocol error.
+%%
 %% The `Compressed' argument is RSV1 of the frame just decoded; it can
 %% only be true on the first frame of a data message (decode_header
 %% rejects it everywhere else). A compressed message skips inline UTF-8

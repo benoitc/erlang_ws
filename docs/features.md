@@ -13,8 +13,10 @@ drives the underlying socket or stream.
 - **RFC 6455** — full frame codec (all opcodes, masking,
   fragmentation), handshake helpers, close-code validation (§7.4),
   streaming UTF-8 validation across fragment boundaries.
-- **RFC 7692** — permessage-deflate client / server negotiation and
-  inflate / deflate (opt-in via `ws_deflate`).
+- **RFC 7692** — permessage-deflate negotiation and codec. The
+  session compresses and inflates once negotiated: `compress => true`
+  on `ws:connect/2`, or `deflate` (from `ws_deflate:negotiate/2`) on
+  `ws:accept/6`.
 - **RFC 8441** — extended CONNECT request and response validation
   for HTTP/2 (`ws_h2_upgrade`). `Sec-WebSocket-Key` and
   `Sec-WebSocket-Accept` are superseded by `:protocol`;
@@ -41,9 +43,11 @@ drives the underlying socket or stream.
   with an inlined Hoehrmann DFA. The state is carried across
   fragments so a codepoint split across frame boundaries validates
   exactly once, without allocating.
-- **Close codes.** Only RFC-legal codes are allowed on the wire
-  (`ws_close:valid_on_wire/1`). Reserved codes 1004 / 1005 / 1006 /
-  1015 are rejected.
+- **Close codes.** Only codes valid on the wire are accepted or sent
+  (`ws_close:valid_on_wire/1`): RFC 6455 codes plus 1012 to 1014 from
+  the IANA registry. Inbound 1004, 1005, 1006, 1015 and unassigned
+  codes fail the connection with 1002; an outbound invalid code is
+  sent as 1002.
 - **Size guards.** `max_frame` and `max_message` on the parser abort
   with close code 1009 (message too big). Defaults: 16 MiB per frame,
   64 MiB per message. Tune via `parser_opts`.
@@ -53,8 +57,10 @@ drives the underlying socket or stream.
   once; the session then waits for the transport to close.
 - **Ownership handshake.** The session defers its first read
   (`{active, once}`) until the embedder calls
-  `ws_session:activate/1` — this closes the socket-ownership race
-  that bites hand-rolled WebSocket servers.
+  `ws_session:activate/1`, which closes the socket-ownership race
+  that bites hand-rolled WebSocket servers. Messages and calls that
+  reach the session before then are held and delivered once it opens,
+  in arrival order.
 
 ## Out of scope (by design)
 
@@ -65,25 +71,9 @@ drives the underlying socket or stream.
   rate limiting. Those belong in the embedder.
 - No reconnect / backoff / heartbeat helpers on the client. If you
   want them, wrap `ws_client:connect/2`.
-- permessage-deflate is implemented but not yet wired into the
-  session automatically — call the codec from your handler if you
-  need it.
+- `ws_h1_tcp_server` does not negotiate permessage-deflate; it is a
+  reference server. Embedders negotiate it as the guide shows.
 
 ## Module map
 
-| Module | Role |
-|-|-|
-| `ws` | Public API: `accept/5,6`, `connect/2`, `send/2`, `close/3`. |
-| `ws_frame` | RFC 6455 encode / decode, masking, UTF-8 validation. |
-| `ws_close` | Close-code classification and validation. |
-| `ws_h1_upgrade` | HTTP/1.1 Upgrade request parsing, 101 response build, client key gen. |
-| `ws_h2_upgrade` | RFC 8441 extended CONNECT helpers (server + client). |
-| `ws_h3_upgrade` | RFC 9220 extended CONNECT helpers (delegate to H2 shape). |
-| `ws_handler` | Behaviour for application code. |
-| `ws_transport` | Behaviour for stream I/O. |
-| `ws_transport_gen_tcp` | Reference `gen_tcp` transport. |
-| `ws_transport_ssl` | Reference `ssl` transport. |
-| `ws_session` | `gen_statem` driving a single WebSocket connection. |
-| `ws_client` | Client connect path (`ws://`, `wss://`). |
-| `ws_h1_tcp_server` | Reference HTTP/1.1 acceptor + upgrade driver. |
-| `ws_deflate` | RFC 7692 permessage-deflate. |
+See [architecture](architecture.md#module-map).
