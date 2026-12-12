@@ -41,6 +41,10 @@
 %%   parser_opts     :: map(). Passed through to `ws:accept/6'.
 %%   timeout         :: timeout(). Handshake read timeout (default
 %%                      15000 ms).
+%%   backlog         :: pos_integer(). Listen queue length (default
+%%                      1024). With gen_tcp's default of 5, a burst of
+%%                      connections overflows the queue and macOS
+%%                      refuses the extra ones with a reset.
 -module(ws_h1_tcp_server).
 
 -export([start_link/1, stop/1, port/1]).
@@ -55,12 +59,16 @@
     parser_opts        => map(),
     timeout            => timeout(),
     max_handshake_size => pos_integer(),
+    backlog            => pos_integer(),
     idle_timeout       => timeout(),
     close_timeout      => timeout()
 }.
 
 %% Default guard against unbounded pre-upgrade read.
 -define(DEFAULT_MAX_HANDSHAKE, 64 * 1024).
+
+%% Listen queue length. gen_tcp's default (5) is too short for a burst.
+-define(DEFAULT_BACKLOG, 1024).
 
 -export_type([opts/0]).
 
@@ -108,7 +116,8 @@ init(Parent, Ref, Opts) ->
     IP = maps:get(ip, Opts, {0,0,0,0}),
     Port = maps:get(port, Opts, 0),
     ListenOpts = [binary, {active, false}, {reuseaddr, true},
-                  {packet, 0}, {ip, IP}],
+                  {packet, 0}, {ip, IP},
+                  {backlog, maps:get(backlog, Opts, ?DEFAULT_BACKLOG)}],
     case gen_tcp:listen(Port, ListenOpts) of
         {ok, Listen} ->
             {ok, ActualPort} = inet:port(Listen),
