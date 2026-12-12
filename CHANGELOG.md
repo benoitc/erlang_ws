@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Messages sent to a WebSocket session while it was finishing its
+  handshake were silently lost; they are now delivered once the
+  session is open. Calls made to the session in that window are
+  answered instead of hanging until the caller's timeout, and a
+  session closed in that window completes its close handshake instead
+  of waiting for the close timeout.
+
 ## [0.5.0] - 2026-08-10
 
 ### Fixed

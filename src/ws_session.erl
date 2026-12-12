@@ -20,6 +20,9 @@
 %% module.
 %%
 %% States:
+%%   ready_wait — handler initialised, waiting for the embedder's
+%%             `activate/1'; events other than send and close are
+%%             postponed until the session opens.
 %%   open    — handshake complete, frames flowing in both directions.
 %%   closing — a close frame was sent or received; the other direction
 %%             may still finish.
@@ -173,8 +176,18 @@ post_init(St, Frames) ->
 
 %% --- ready_wait state -------------------------------------------------
 %%
-%% Frames can be queued via `send' while we wait; inbound bytes cannot
-%% arrive yet because the transport has not been activated.
+%% From the end of the handler's init/2 until the embedder casts
+%% `activate'. `send' and `close' are served here; every other event
+%% (info, calls, other casts) is postponed, so gen_statem replays it in
+%% `open' in arrival order, after the coalesced-bytes drain. Nothing is
+%% held past this state: if the session stops here, postponed events go
+%% with the process.
+%%
+%% gen_tcp and ssl sockets stay passive until `activate', so no socket
+%% message can arrive here. Push transports (an H2 or H3 stream whose
+%% `activate/1' is a no-op) can deliver DATA as soon as
+%% `controlling_process/2' has run; those messages are postponed too and
+%% replayed after the drain in the order they arrived.
 
 ready_wait(cast, activate, St = #st{transport_mod = TM, handle = H,
                                     pending = <<>>}) ->
@@ -195,7 +208,7 @@ ready_wait(cast, {send, Frames}, St) ->
 ready_wait(cast, {close, Code, Reason}, St) ->
     initiate_close(Code, Reason, St);
 ready_wait(_EventType, _Msg, _St) ->
-    keep_state_and_data.
+    {keep_state_and_data, [postpone]}.
 
 %% --- open state -------------------------------------------------------
 
@@ -251,7 +264,13 @@ open(cast, {close, Code, Reason}, St) ->
     initiate_close(Code, Reason, St);
 open({timeout, idle}, idle, St) ->
     %% No inbound frame within `idle_timeout': close politely (1001).
-    initiate_close(?WS_CLOSE_GOING_AWAY, <<>>, St).
+    initiate_close(?WS_CLOSE_GOING_AWAY, <<>>, St);
+open({call, From}, _Request, _St) ->
+    %% The session has no call API; answer so the caller does not hang.
+    {keep_state_and_data, [{reply, From, {error, unknown_call}}]};
+open(cast, _Msg, _St) ->
+    %% Unknown casts (a repeated `activate' included) are ignored.
+    keep_state_and_data.
 
 %% --- closing state ----------------------------------------------------
 %%
@@ -281,7 +300,19 @@ closing(cast, {send, _}, _St) ->
     keep_state_and_data;
 closing(cast, {close, _C, _R}, _St) ->
     keep_state_and_data;
+closing(cast, activate, #st{transport_mod = TM, handle = H}) ->
+    %% Closed while in `ready_wait': the embedder has now handed over
+    %% the transport, so read the peer's close echo.
+    _ = TM:activate(H),
+    keep_state_and_data;
+closing({call, From}, _Request, _St) ->
+    {keep_state_and_data, [{reply, From, {error, unknown_call}}]};
 closing(_Et, _Msg, _St) ->
+    %% Info for the handler is dropped: a close frame is already out, so
+    %% the handler can no longer reply, and the session ends once the
+    %% close handshake completes or `close_timeout' fires. Events
+    %% postponed in `ready_wait' land here if the session was closed
+    %% before it opened.
     keep_state_and_data.
 
 %% --- shared dispatching ----------------------------------------------
