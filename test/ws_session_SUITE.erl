@@ -24,7 +24,12 @@
          bad_utf8_lead_then_ascii/1,
          oversize_frame/1,
          handler_info_send/1,
-         idle_timeout_closes_session/1]).
+         idle_timeout_closes_session/1,
+         early_info_delivered_after_open/1,
+         early_info_order_and_coalesced_frame/1,
+         early_call_answered_after_open/1,
+         close_in_ready_wait_stops_cleanly/1,
+         stop_in_ready_wait_stops_cleanly/1]).
 
 all() ->
     [echo_text,
@@ -38,7 +43,12 @@ all() ->
      bad_utf8_lead_then_ascii,
      oversize_frame,
      handler_info_send,
-     idle_timeout_closes_session].
+     idle_timeout_closes_session,
+     early_info_delivered_after_open,
+     early_info_order_and_coalesced_frame,
+     early_call_answered_after_open,
+     close_in_ready_wait_stops_cleanly,
+     stop_in_ready_wait_stops_cleanly].
 
 init_per_suite(Config) ->
     {ok, _} = application:ensure_all_started(ws),
@@ -167,6 +177,90 @@ handler_info_send(Config) ->
     ok = gen_tcp:close(Sock).
 
 %% ---------------------------------------------------------------------
+%% Events that reach the session between the end of the handler's
+%% init/2 and `ws_session:activate/1' (the `ready_wait' state). These
+%% start the session directly so the test decides when it activates.
+
+early_info_delivered_after_open(_Config) ->
+    %% The handler's init/2 has another process message the session at
+    %% once; the message must reach handle_info/2 once the session opens.
+    {Client, Server} = socket_pair(),
+    Pid = start_early(Server, [hello_early], #{}),
+    activate(Pid, Server),
+    ?assertEqual([{info, hello_early}], collect(1)),
+    ok = gen_tcp:close(Client).
+
+early_info_order_and_coalesced_frame(_Config) ->
+    %% Two early messages keep their order, and they come after the
+    %% bytes coalesced with the handshake but before a frame the client
+    %% sent right after the 101.
+    {Client, Server} = socket_pair(),
+    Coalesced = iolist_to_binary(
+                  ws_frame:encode({text, <<"coalesced">>}, client)),
+    Pid = start_early(Server, [first, second],
+                      #{initial_data => Coalesced}),
+    send_frame(Client, {text, <<"next">>}),
+    activate(Pid, Server),
+    ?assertEqual([{text, <<"coalesced">>},
+                  {info, first},
+                  {info, second},
+                  {text, <<"next">>}],
+                 collect(4)),
+    ok = gen_tcp:close(Client).
+
+early_call_answered_after_open(_Config) ->
+    %% A call made before activation is answered once the session opens,
+    %% and the session keeps working.
+    {Client, Server} = socket_pair(),
+    Pid = start_early(Server, [], #{}),
+    ReqId = gen_statem:send_request(Pid, ping),
+    activate(Pid, Server),
+    ?assertEqual({reply, {error, unknown_call}},
+                 gen_statem:wait_response(ReqId, 2000)),
+    send_frame(Client, {text, <<"alive">>}),
+    ?assertEqual({text, <<"alive">>}, recv_frame(Client)),
+    ok = gen_tcp:close(Client).
+
+close_in_ready_wait_stops_cleanly(_Config) ->
+    %% Closed before activation, with an early message and a call still
+    %% pending: the close handshake completes once the embedder activates
+    %% the session (well before close_timeout), the call is answered, and
+    %% the early message is dropped since the session is closing.
+    {Client, Server} = socket_pair(),
+    Pid = start_early(Server, [late_info], #{close_timeout => 10000}),
+    MRef = monitor(process, Pid),
+    ReqId = gen_statem:send_request(Pid, ping),
+    ok = ws_session:close(Pid, 1000, <<"bye">>),
+    activate(Pid, Server),
+    ?assertEqual({close, 1000, <<"bye">>}, recv_frame(Client)),
+    send_frame(Client, {close, 1000, <<>>}),
+    receive
+        {'DOWN', MRef, process, Pid, Reason} -> ?assertEqual(normal, Reason)
+    after 2000 ->
+        error(session_still_running)
+    end,
+    ?assertEqual({reply, {error, unknown_call}},
+                 gen_statem:wait_response(ReqId, 0)),
+    receive {ws_test, {terminate, _}} -> ok
+    after 1000 -> error(no_terminate)
+    end,
+    ?assertEqual([], collect(1, 100)),
+    ok = gen_tcp:close(Client).
+
+stop_in_ready_wait_stops_cleanly(_Config) ->
+    %% The embedder gives up before activation (as `ws:accept' does when
+    %% controlling_process fails): pending events go with the process.
+    {Client, Server} = socket_pair(),
+    Pid = start_early(Server, [late_info], #{}),
+    ReqId = gen_statem:send_request(Pid, ping),
+    ok = ws_session:stop(Pid),
+    ?assertMatch({error, {_, Pid}}, gen_statem:wait_response(ReqId, 1000)),
+    ?assertEqual([{terminate, normal}], collect(1)),
+    ?assertEqual([], collect(1, 100)),
+    ok = gen_tcp:close(Client),
+    ok = gen_tcp:close(Server).
+
+%% ---------------------------------------------------------------------
 %% Helpers: raw listener that, for each accepted connection, spawns a
 %% session wired to a `ws_test_handler' set to echo mode.
 
@@ -210,6 +304,43 @@ recv_eof(Sock) ->
     case gen_tcp:recv(Sock, 0, 1000) of
         {error, closed} -> ok;
         Other -> Other
+    end.
+
+socket_pair() ->
+    Opts = [binary, {active, false}, {packet, 0}],
+    {ok, L} = gen_tcp:listen(0, [{ip, {127,0,0,1}} | Opts]),
+    {ok, Port} = inet:port(L),
+    {ok, Client} = gen_tcp:connect({127,0,0,1}, Port, Opts),
+    {ok, Server} = gen_tcp:accept(L, 2000),
+    ok = gen_tcp:close(L),
+    {Client, Server}.
+
+%% Start a server session on `Server' with `early_info_handler', and
+%% return once the handler's helper has sent the `Early' messages (the
+%% session is still in `ready_wait').
+start_early(Server, Early, Extra) ->
+    HOpts = #{mode => echo, notify => self(), early => Early},
+    {ok, Pid} = ws_session:start(maps:merge(Extra,
+        #{transport => ws_transport_gen_tcp, handle => Server,
+          role => server, handler => early_info_handler,
+          handler_opts => HOpts})),
+    receive {ws_test, {init, _}} -> ok after 2000 -> error(no_init) end,
+    receive {ws_test, early_sent} -> ok after 2000 -> error(no_early) end,
+    Pid.
+
+%% What `ws:accept' does once the session is started.
+activate(Pid, Server) ->
+    ok = gen_tcp:controlling_process(Server, Pid),
+    ok = ws_session:activate(Pid).
+
+%% The next `N' handler notifications, fewer if they stop coming.
+collect(N) -> collect(N, 2000).
+
+collect(0, _Timeout) -> [];
+collect(N, Timeout) ->
+    receive
+        {ws_test, Msg} -> [Msg | collect(N - 1, Timeout)]
+    after Timeout -> []
     end.
 
 wait_for_session() ->
