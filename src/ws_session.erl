@@ -157,9 +157,16 @@ init(#{transport := TM, handle := H, role := Role,
             post_init(St0#st{handler_state = HState}, []);
         {reply, Frames, HState} ->
             post_init(St0#st{handler_state = HState}, frames(Frames));
-        {stop, Reason} ->
+        {stop, Reason, HState} ->
+            %% gen_statem does not call terminate/3 when init/1 stops,
+            %% so give the handler its terminate/2 here.
             _ = TM:close(H),
-            {stop, Reason}
+            ok = handler_terminate(HMod, Reason, HState),
+            {stop, Reason};
+        Other ->
+            %% Not a ws_handler:reply(); no state to pass to terminate/2.
+            _ = TM:close(H),
+            {stop, {bad_return_value, Other}}
     end.
 
 post_init(St, Frames) ->
@@ -400,10 +407,20 @@ handle_close_received(Code, _Reason, St) ->
     end.
 
 close_echo(Code) ->
+    {close, Code, <<>>}.
+
+%% RFC 6455 section 7.4: 1005, 1006 and 1015 must never be sent, and
+%% codes outside the defined ranges make the peer fail the connection.
+%% Every close frame the session sends passes here, whether it comes
+%% from `close/3', a handler reply or an echo; an invalid code goes out
+%% as 1002 (protocol error) with the reason kept.
+on_wire({close, Code, Reason} = F) ->
     case ws_close:valid_on_wire(Code) of
-        true -> {close, Code, <<>>};
-        false -> {close, ?WS_CLOSE_PROTOCOL_ERROR, <<>>}
-    end.
+        true -> F;
+        false -> {close, ?WS_CLOSE_PROTOCOL_ERROR, Reason}
+    end;
+on_wire(F) ->
+    F.
 
 initiate_close(Code, Reason, St = #st{close_sent = false}) ->
     case send_frames([{close, Code, Reason}], St#st{close_sent = true}) of
@@ -462,7 +479,7 @@ frames(F) -> [F].
 send_frames([], St) -> {ok, St};
 send_frames([F | Rest], St = #st{transport_mod = TM, handle = H, role = Role,
                                  deflate = Deflate}) ->
-    Iolist = encode_out(F, Role, Deflate),
+    Iolist = encode_out(on_wire(F), Role, Deflate),
     case TM:send(H, Iolist) of
         ok -> send_frames(Rest, St);
         {error, _} = E -> E
@@ -506,8 +523,11 @@ terminate(Reason, _StateName, #st{handler_mod = HMod, handler_state = HS,
         remote -> remote;
         {Code, Bin} -> {remote, Code, Bin}
     end,
+    handler_terminate(HMod, HReason, HS).
+
+handler_terminate(HMod, Reason, HState) ->
     _ = case erlang:function_exported(HMod, terminate, 2) of
-        true -> HMod:terminate(HReason, HS);
+        true -> HMod:terminate(Reason, HState);
         false -> ok
     end,
     ok.

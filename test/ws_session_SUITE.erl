@@ -29,7 +29,10 @@
          early_info_order_and_coalesced_frame/1,
          early_call_answered_after_open/1,
          close_in_ready_wait_stops_cleanly/1,
-         stop_in_ready_wait_stops_cleanly/1]).
+         stop_in_ready_wait_stops_cleanly/1,
+         invalid_close_code_sent_as_protocol_error/1,
+         init_bad_return_refused/1,
+         init_stop_with_state_calls_terminate/1]).
 
 all() ->
     [echo_text,
@@ -48,7 +51,10 @@ all() ->
      early_info_order_and_coalesced_frame,
      early_call_answered_after_open,
      close_in_ready_wait_stops_cleanly,
-     stop_in_ready_wait_stops_cleanly].
+     stop_in_ready_wait_stops_cleanly,
+     invalid_close_code_sent_as_protocol_error,
+     init_bad_return_refused,
+     init_stop_with_state_calls_terminate].
 
 init_per_suite(Config) ->
     {ok, _} = application:ensure_all_started(ws),
@@ -261,6 +267,40 @@ stop_in_ready_wait_stops_cleanly(_Config) ->
     ok = gen_tcp:close(Server).
 
 %% ---------------------------------------------------------------------
+%% Close codes the application passes and stops from init/2.
+
+invalid_close_code_sent_as_protocol_error(Config) ->
+    %% RFC 6455 section 7.4.1: 1005 must never be sent in a close frame.
+    %% The session sends 1002 instead, keeping the reason.
+    {ok, Sock} = connect(Config),
+    Pid = wait_for_session(),
+    ok = ws_session:close(Pid, 1005, <<"bye">>),
+    ?assertEqual({close, 1002, <<"bye">>}, recv_frame(Sock)),
+    ok = gen_tcp:close(Sock).
+
+init_bad_return_refused(_Config) ->
+    %% A return outside the callback type, here `{stop, Reason}': the
+    %% session does not start, the stream is closed, and terminate/2 is
+    %% not called since there is no handler state.
+    {Client, Server} = socket_pair(),
+    HOpts = #{shape => bad, notify => self()},
+    ?assertEqual({error, {bad_return_value, {stop, rejected_by_handler}}},
+                 ws_session:start(init_stop_opts(Server, HOpts))),
+    ?assertEqual({error, closed}, gen_tcp:recv(Client, 0, 1000)),
+    ?assertEqual([], collect(1, 100)),
+    ok = gen_tcp:close(Client).
+
+init_stop_with_state_calls_terminate(_Config) ->
+    %% {stop, Reason, State}: same, and terminate/2 gets that state.
+    {Client, Server} = socket_pair(),
+    HOpts = #{notify => self()},
+    ?assertEqual({error, rejected_by_handler},
+                 ws_session:start(init_stop_opts(Server, HOpts))),
+    ?assertEqual({error, closed}, gen_tcp:recv(Client, 0, 1000)),
+    ?assertEqual([{terminate, rejected_by_handler, HOpts}], collect(1)),
+    ok = gen_tcp:close(Client).
+
+%% ---------------------------------------------------------------------
 %% Helpers: raw listener that, for each accepted connection, spawns a
 %% session wired to a `ws_test_handler' set to echo mode.
 
@@ -327,6 +367,10 @@ start_early(Server, Early, Extra) ->
     receive {ws_test, {init, _}} -> ok after 2000 -> error(no_init) end,
     receive {ws_test, early_sent} -> ok after 2000 -> error(no_early) end,
     Pid.
+
+init_stop_opts(Server, HOpts) ->
+    #{transport => ws_transport_gen_tcp, handle => Server, role => server,
+      handler => stop_on_init_handler, handler_opts => HOpts}.
 
 %% What `ws:accept' does once the session is started.
 activate(Pid, Server) ->

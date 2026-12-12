@@ -24,6 +24,10 @@
 -define(WS_CLOSE_TOO_BIG,         1009).
 -define(WS_CLOSE_EXT_NEGOTIATION, 1010).
 -define(WS_CLOSE_INTERNAL_ERROR,  1011).
+%% Registered with IANA after RFC 6455.
+-define(WS_CLOSE_SERVICE_RESTART, 1012).
+-define(WS_CLOSE_TRY_AGAIN_LATER, 1013).
+-define(WS_CLOSE_BAD_GATEWAY,     1014).
 -define(WS_CLOSE_TLS_HANDSHAKE,   1015).
 
 %% Default limits enforced by the frame decoder. Embedders may

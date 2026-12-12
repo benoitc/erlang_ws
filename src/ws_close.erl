@@ -12,10 +12,14 @@
 %% See the License for the specific language governing permissions and
 %% limitations under the License.
 
-%% @doc Close-code classification and validation (RFC 6455 §7.4).
+%% @doc Close-code classification and validation (RFC 6455 §7.4 and
+%% the IANA WebSocket Close Code Number Registry).
 %%
-%% 1000..1003, 1007..1011 are defined.
+%% 1000..1003, 1007..1011 are defined by RFC 6455; 1012 (Service
+%% Restart), 1013 (Try Again Later) and 1014 (Bad Gateway) were
+%% registered with IANA later.
 %% 1004 is reserved; 1005, 1006, 1015 MUST NOT appear on the wire.
+%% 1016..2999 are unassigned and rejected.
 %% 3000..3999 are reserved for registration.
 %% 4000..4999 are free for application use.
 -module(ws_close).
@@ -37,7 +41,7 @@ valid_on_wire(Code) when is_integer(Code) ->
         Code =:= 1005 -> false;
         Code =:= 1006 -> false;
         Code =:= 1015 -> false;
-        Code =< 1011 -> true;
+        Code =< 1014 -> true;
         Code < 3000 -> false;
         Code =< 4999 -> true;
         true -> false
@@ -59,5 +63,8 @@ reason_name(?WS_CLOSE_POLICY)          -> policy_violation;
 reason_name(?WS_CLOSE_TOO_BIG)         -> message_too_big;
 reason_name(?WS_CLOSE_EXT_NEGOTIATION) -> extension_required;
 reason_name(?WS_CLOSE_INTERNAL_ERROR)  -> internal_error;
+reason_name(?WS_CLOSE_SERVICE_RESTART) -> service_restart;
+reason_name(?WS_CLOSE_TRY_AGAIN_LATER) -> try_again_later;
+reason_name(?WS_CLOSE_BAD_GATEWAY)     -> bad_gateway;
 reason_name(?WS_CLOSE_TLS_HANDSHAKE)   -> tls_handshake;
 reason_name(_)                         -> undefined.

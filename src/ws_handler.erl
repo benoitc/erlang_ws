@@ -33,7 +33,11 @@
                     | {stop, term(), State}.
 -export_type([frame/0, reply/1]).
 
--callback init(Req :: map(), State) -> reply(State).
+%% `{stop, Reason, State}' from init/2 refuses the connection: the
+%% session does not start, the stream is closed and terminate/2 is
+%% called with `Reason' and `State'. Any other return refuses it with
+%% `{bad_return_value, Return}', without calling terminate/2.
+-callback init(Req :: map(), Opts :: term()) -> reply(term()).
 -callback handle_in(ws_frame:message(), State) -> reply(State).
 -callback handle_info(term(), State) -> reply(State).
 -callback terminate(term(), term()) -> ok.
