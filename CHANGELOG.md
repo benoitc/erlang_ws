@@ -4,7 +4,7 @@ All notable changes to this project are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-12
 
 ### Fixed
 
@@ -31,6 +31,14 @@ follow [Semantic Versioning](https://semver.org/).
   (Bad Gateway), registered with IANA after RFC 6455, were treated as
   invalid: a peer sending one had its connection failed with 1002.
   They are now accepted and can be sent.
+
+### Added
+
+- New documentation pages: concepts (the vocabulary and the session
+  lifecycle), architecture (how the modules fit together) and a
+  contributing guide. The guide, errors, features and embedding pages
+  were corrected where they described behaviour the library does not
+  have.
 
 ### Changed
 
