@@ -90,7 +90,20 @@ accept(TransportMod, Handle, Req, HandlerMod, HandlerOpts, Opts) ->
 connect(Url, Opts) ->
     ws_client:connect(Url, Opts).
 
+%% @doc Send one frame or a list of frames, in order, on the session.
+-spec send(pid(), ws_frame:frame() | [ws_frame:frame()]) -> ok.
 send(Pid, Frames) -> ws_session:send(Pid, Frames).
+
+%% @doc Close the session with `Code' and an empty reason.
+-spec close(pid(), ws_close:code()) -> ok.
 close(Pid, Code) -> ws_session:close(Pid, Code).
+
+%% @doc Send a close frame and wait for the peer's, up to
+%% `close_timeout'. A code that is not valid on the wire is sent as
+%% 1002.
+-spec close(pid(), ws_close:code(), iodata()) -> ok.
 close(Pid, Code, Reason) -> ws_session:close(Pid, Code, Reason).
+
+%% @doc Stop the session at once, without a close handshake.
+-spec stop(pid()) -> ok.
 stop(Pid) -> ws_session:stop(Pid).

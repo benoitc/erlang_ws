@@ -87,65 +87,31 @@ Usage:
 {ok, <<"hello">>}
 ```
 
-## Module map
+## Where to go next
 
-| Module | Role |
-|-|-|
-| `ws` | Public API: `accept/5`, `connect/2`, `send/2`, `close/3`. |
-| `ws_frame` | RFC 6455 encode / decode, masking, UTF-8 validation. |
-| `ws_close` | Close-code classification and validation. |
-| `ws_h1_upgrade` | HTTP/1.1 Upgrade request parsing, 101 response build, client key gen. |
-| `ws_h2_upgrade` | RFC 8441 extended CONNECT helpers (server + client). |
-| `ws_h3_upgrade` | RFC 9220 extended CONNECT helpers (delegate to H2 shape). |
-| `ws_handler` | Behaviour for application code. |
-| `ws_transport` | Behaviour for stream I/O. |
-| `ws_transport_gen_tcp` / `ws_transport_ssl` | Reference transports. |
-| `ws_session` | `gen_statem` driving a single WebSocket connection. |
-| `ws_client` | Client connect path (`ws://`, `wss://`). |
-| `ws_h1_tcp_server` | Reference HTTP/1.1 acceptor + upgrade driver. |
-| `ws_deflate` | RFC 7692 permessage-deflate. |
+- You want to write a handler and run a server or client: read
+  [docs/guide.md](docs/guide.md). Every snippet in it is tested.
+- The words handler, session, transport or embedder are new: read
+  [docs/concepts.md](docs/concepts.md) first.
+- You wire `erlang_ws` into your own HTTP/1.1, HTTP/2 or HTTP/3 stack:
+  read [docs/embedding.md](docs/embedding.md).
+- Something failed: [docs/errors.md](docs/errors.md) lists every error
+  reason, close code and what `terminate/2` receives.
+- What the library covers and what it leaves to you:
+  [docs/features.md](docs/features.md).
+- You want to change the library: [docs/architecture.md](docs/architecture.md),
+  then [CONTRIBUTING.md](CONTRIBUTING.md).
+
+The API reference is on hexdocs; build it locally with `rebar3 ex_doc`.
 
 ## Tests
 
-- **Unit (EUnit)** — `rebar3 eunit` — 142 tests covering frame codec,
-  close-code validation, handshake helpers (H1/H2/H3),
-  permessage-deflate negotiation + codec.
-- **Property (PropEr)** — `rebar3 proper -m ws_prop_tests` — 4
-  properties: mask involution, client↔server encode/decode
-  round-trip in both directions, chunked delivery equivalence.
-- **End-to-end (Common Test)** — `rebar3 ct` — 34 cases total:
-  - `ws_session_SUITE` (10) — server-side echo, fragmentation,
-    close / ping / bad-UTF-8 / oversize.
-  - `ws_client_SUITE` (3) — client↔server round-trip.
-  - `ws_examples_SUITE` (12) — boots `examples/` modules and drives
-    them: echo round-trip via `echo_client:send/2`, chat broadcast
-    with multiple clients, 20 concurrent echo clients, fragmented
-    text, ping/pong sequence, subprotocol negotiation, subprotocol
-    rejection, TLS `wss://` round-trip, 512 KiB binary echo, close
-    on invalid UTF-8.
-  - `ws_docs_snippets_SUITE` (9) — mechanically exercises every code
-    example in the README and `docs/guide.md` so documentation
-    cannot silently rot.
-- **Compliance (Autobahn)** —
-  `WS_RUN_AUTOBAHN=1 rebar3 ct --suite=test/ws_compliance_SUITE` —
-  runs the [Autobahn testsuite] via docker against an in-process echo
-  server. 300 cases across sections 1–9 (framing, pings, reserved
-  bits, opcodes, fragmentation, UTF-8, close handling, limits) all
-  green.
-
-## Documentation
-
-- [docs/guide.md](docs/guide.md) — tutorial, every snippet tested.
-- [docs/embedding.md](docs/embedding.md) — how to plug into
-  `erlang_h1` / `erlang_h2` / `erlang_quic/h3` / Cowboy / Livery /
-  your own HTTP layer.
-- [docs/errors.md](docs/errors.md) — error taxonomy, close codes,
-  handshake failure modes.
-- [docs/features.md](docs/features.md) — RFC coverage, hardening
-  list, out-of-scope list.
-
-Full API reference is on hexdocs; regenerate locally with
-`rebar3 ex_doc`.
+`rebar3 eunit`, `rebar3 proper -m ws_prop_tests` and `rebar3 ct` run
+the unit, property and end-to-end suites. The
+[Autobahn testsuite] runs with
+`WS_RUN_AUTOBAHN=1 rebar3 ct --suite=test/ws_compliance_SUITE` and
+needs docker. [CONTRIBUTING.md](CONTRIBUTING.md) lists every check CI
+runs.
 
 ## Embedder integration notes
 
@@ -156,12 +122,12 @@ Full API reference is on hexdocs; regenerate locally with
 - **HTTP/3.** `erlang_quic/h3` already enforces RFC 9220 validation.
   The `ws_h3_upgrade` helpers are there so embedders validate via the
   same surface and surface the same typed errors.
-- **Stream handover.** Embedders must supply a `ws_transport`
+- **Stream handover.** Embedders supply a `ws_transport`
   implementation whose `classify/2` maps their stream messages to the
   canonical `{ws_data | ws_closed | ws_error, Handle, ...}` shape.
 
 ## License
 
-Apache-2.0. See `LICENSE` for the full text once published.
+Apache-2.0. See [LICENSE](LICENSE).
 
 [Autobahn testsuite]: https://github.com/crossbario/autobahn-testsuite

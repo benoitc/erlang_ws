@@ -8,6 +8,7 @@ page gives you the four integration patterns we know about.
 - [HTTP/1.1: from request headers to `ws:accept/5`](#http11-from-request-headers-to-wsaccept5)
 - [HTTP/2: RFC 8441 extended CONNECT](#http2-rfc-8441-extended-connect)
 - [HTTP/3: RFC 9220 extended CONNECT](#http3-rfc-9220-extended-connect)
+- [Starting the session yourself](#starting-the-session-yourself)
 - [Writing your own transport](#writing-your-own-transport)
 
 ## The contract
@@ -124,11 +125,12 @@ with `end_stream=false`, `classify/2` turns inbound H2 DATA frame
 messages into `{ws_data, Handle, Bin}`, and so on.
 
 Client side, `ws_client` does not cover H2 yet. Build the request
-pseudo-headers with `ws_h2_upgrade:client_request/4`, push them on
-an extended-CONNECT stream, wait for the 2xx response, then call
-`ws:accept/5` from the client side with `role => client` (set via
-your transport's metadata; today you'd drive the session by calling
-`ws_session:start/1` directly rather than `ws:accept/5`).
+pseudo-headers with `ws_h2_upgrade:client_request/4`, send them on an
+extended-CONNECT stream, check the 2xx response with
+`ws_h2_upgrade:validate_response/2`, then start the session yourself
+with `role => client` as shown in
+[Starting the session yourself](#starting-the-session-yourself).
+`ws:accept` always starts a server session.
 
 ## HTTP/3: RFC 9220 extended CONNECT
 
@@ -173,8 +175,42 @@ HTTP stack and your deployment environment.
   SNI by default; on the server side pass strong cipher / version
   constraints through the `tls` option.
 - **Close codes.** Only codes that `ws_close:valid_on_wire/1`
-  accepts may traverse the wire; invalid codes from your handler
-  are downgraded to 1002 (protocol error).
+  accepts may traverse the wire; an invalid code from `ws:close/3` or
+  from your handler is sent as 1002 (protocol error).
+
+## Starting the session yourself
+
+`ws:accept/5,6` covers the server side. When you need a client
+session over your own stream (H2 or H3), or want to link the session
+to your process, do the three steps `ws:accept` does:
+
+```erlang
+start_session(Transport, Handle, Role, Handler, HandlerOpts) ->
+    {ok, Pid} = ws_session:start(#{transport    => Transport,
+                                   handle       => Handle,
+                                   role         => Role,
+                                   handler      => Handler,
+                                   handler_opts => HandlerOpts}),
+    ok = Transport:controlling_process(Handle, Pid),
+    ok = ws_session:activate(Pid),
+    {ok, Pid}.
+```
+
+What happens between those calls:
+
+- `ws_session:start/1` runs your handler's `init/2`, sends any frames
+  it returns, and leaves the session waiting. It does not read yet.
+- After `controlling_process/2`, a push transport (see below) may
+  already deliver stream data to the session. The session holds it.
+- `ws_session:activate/1` opens the session. It first parses
+  `initial_data`, if you passed some, then whatever it held, in
+  arrival order, then arms the transport.
+
+Until `activate/1`, `ws:send/2` and `ws:close/3` work; every other
+message or call to the session is held until it opens. If you stop
+the session instead (`ws_session:stop/1`), what it held is dropped
+with it. `start/1` does not link; use `start_link/1` to tie the
+session to your process.
 
 ## Writing your own transport
 
@@ -201,11 +237,21 @@ recv(Handle, Timeout)             -> ... {ok, binary()} | {error, term()}.  %% o
 peername(Handle)                  -> ... {ok, {ip(), port()}} | {error, term()}.  %% optional
 ```
 
-- `activate/1` must put the stream into *pull* mode: deliver at most
-  one batch of bytes, then wait for the next `activate/1`. For
-  `gen_tcp` this is `{active, once}`. For H2/H3 streams it typically
-  means "ask the parent connection for another chunk on this
-  stream ID".
+- `activate/1` asks for the next batch of bytes. A transport works
+  in one of two ways:
+  - **Pull.** Deliver at most one batch, then wait for the next
+    `activate/1`. `gen_tcp` and `ssl` work this way
+    (`{active, once}`), so a slow session never has more than one
+    batch queued.
+  - **Push.** Deliver data as it comes and return `ok` from
+    `activate/1`. H2 and H3 stream transports usually work this way,
+    because the HTTP/2 or HTTP/3 connection already bounds what a peer
+    can send with its flow-control windows. Livery's `livery_ws_h2`
+    and `livery_ws_h3` are push transports.
+
+  Either way, deliver nothing to the session before
+  `controlling_process/2` has run; the session keeps the order of
+  what it receives after that.
 - `classify/2` is called from the session's `handle_info` on *every*
   message. Return `ignore` for messages that are not yours — the
   session will dispatch them to the user handler's `handle_info/2`.

@@ -2,7 +2,7 @@
 
 A walk-through of `erlang_ws` from handler to shipping server.
 
-- [Mental model](#mental-model)
+- [Before you start](#before-you-start)
 - [A minimal handler](#a-minimal-handler)
 - [Running a server](#running-a-server)
 - [Running a client](#running-a-client)
@@ -17,38 +17,12 @@ Every snippet in this guide is mechanically exercised by
 `test/ws_docs_snippets_SUITE.erl`. If you copy one out and it fails
 for you, that is a bug in the library or the documentation.
 
-## Mental model
+## Before you start
 
-`erlang_ws` is divided into four layers; each talks only to the one
-directly below it.
-
-```
-┌─────────────────────────────────────────┐
-│  ws_handler callback module (your code) │
-├─────────────────────────────────────────┤
-│  ws_session  (gen_statem)               │
-├─────────────────────────────────────────┤
-│  ws_frame    (RFC 6455 codec)           │
-├─────────────────────────────────────────┤
-│  ws_transport  (gen_tcp / ssl / H2 / H3)│
-└─────────────────────────────────────────┘
-```
-
-- `ws_handler` is a behaviour — the four callbacks the library calls
-  to notify your code of events.
-- `ws_session` is the per-connection state machine. It owns a
-  transport handle, drains bytes, reassembles fragments, answers
-  pings, routes decoded messages to your handler and forwards your
-  replies back to the peer.
-- `ws_frame` is the pure-functional codec. It knows nothing about
-  processes or sockets.
-- `ws_transport` is a thin behaviour hiding the differences between
-  `gen_tcp`, `ssl`, and opaque stream handles exposed by an HTTP/2
-  or HTTP/3 library.
-
-Upgrade helpers live beside these: `ws_h1_upgrade` parses an
-HTTP/1.1 `Upgrade: websocket` request, `ws_h2_upgrade` and
-`ws_h3_upgrade` validate RFC 8441 / RFC 9220 extended CONNECT.
+You write a handler module; the library runs one session process per
+connection and calls your handler from it. If the words handler,
+session, transport or embedder are new to you, read
+[concepts](concepts.md) first: it is short.
 
 ## A minimal handler
 
@@ -99,7 +73,9 @@ terminate(_Reason, _State) ->
 ```
 
 Every return shape that's legal for `handle_in/2` is also legal for
-`init/2` and `handle_info/2`.
+`init/2` and `handle_info/2`. A `{stop, Reason, State}` from `init/2`
+refuses the connection: the session does not start and `terminate/2`
+is called with that state.
 
 ## Running a server
 
@@ -174,6 +150,9 @@ talk(Url) ->
 | `timeout`        | 15000    | handshake read timeout (ms)         |
 | `ssl_opts`       | see note | extra `ssl:connect` options         |
 | `parser_opts`    | `#{}`    | `ws_frame:init_parser/1` options    |
+| `compress`       | `false`  | offer permessage-deflate (RFC 7692) |
+| `idle_timeout`   | 60000    | see [Limits and timeouts](#limits-and-timeouts) |
+| `close_timeout`  | 5000     | see [Limits and timeouts](#limits-and-timeouts) |
 
 **TLS defaults.** `wss://` connects with `verify_peer` + OS CA trust
 + SNI; pass `ssl_opts => [...]` to override any key (the user's
@@ -211,11 +190,14 @@ socket closes — exits the session normally.
 
 If the peer initiates the close, the session echoes a close frame
 back (once) and terminates. Your handler's `terminate/2` is called
-with `normal`.
+with `{remote, Code, Reason}`, or `remote` if the peer's close frame
+had no status code. [errors.md](errors.md#what-terminate2-receives)
+lists every reason `terminate/2` can receive.
 
-`Code` must be a valid on-wire close code (`ws_close:valid_on_wire/1`
-— 1000–1003, 1007–1011, or 3000–4999). Passing an invalid code
-downgrades to 1002 (protocol error).
+Pass a code that is valid on the wire (`ws_close:valid_on_wire/1`):
+1000 to 1003, 1007 to 1014, or 3000 to 4999. RFC 6455 forbids sending
+1005, 1006 and 1015; the session sends any code that is not valid as
+1002 (protocol error) and keeps your reason.
 
 ## Subprotocols and extensions
 
@@ -242,8 +224,15 @@ init(_Req, State) ->
     {ok, State}.
 ```
 
-Extensions (as strings only — the library doesn't run them yet
-except for `ws_deflate`) are passed through the same way.
+The only extension the library runs is permessage-deflate (RFC 7692).
+On the client, set `compress => true`: the session compresses in both
+directions if the server agrees. On the server, pass the offered
+`extensions` from the validated request to `ws_deflate:negotiate/2`;
+on `{ok, Header, Negotiated}`, put `Header` in the 101 with
+`ws_h1_upgrade:response_headers(Info, #{extensions => [Header]})` and
+pass `deflate => Negotiated` to `ws:accept/6`. `ws_h1_tcp_server`
+does not negotiate compression. Other extensions are passed through
+as strings and not run.
 
 ## TLS (`wss://`)
 
