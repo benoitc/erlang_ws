@@ -19,6 +19,26 @@ follow [Semantic Versioning](https://semver.org/).
   pending connections, and macOS resets the ones that do not fit. The
   queue now holds 1024 by default, and the new `backlog` option sets
   it.
+- A close code that must not appear on the wire, such as 1005 passed
+  to `ws:close/3`, was sent as is and made the peer fail the
+  connection. The session now sends 1002 (protocol error) in its
+  place, as the guide already said.
+- A handler whose `init/2` returned `{stop, Reason, State}`, the shape
+  the `ws_handler` callback type allows, crashed the session instead
+  of refusing the connection. It now refuses it cleanly and calls
+  `terminate/2` with that state.
+- Close codes 1012 (Service Restart), 1013 (Try Again Later) and 1014
+  (Bad Gateway), registered with IANA after RFC 6455, were treated as
+  invalid: a peer sending one had its connection failed with 1002.
+  They are now accepted and can be sent.
+
+### Changed
+
+- `init/2` refuses a connection with `{stop, Reason, State}` only, as
+  the `ws_handler` callback type and the guide describe. The
+  undocumented `{stop, Reason}`, which used to work, is now refused as
+  a bad return value: a handler that returns it no longer gets the
+  stop reason it asked for. Return `{stop, Reason, State}` instead.
 
 ## [0.5.0] - 2026-08-10
 
