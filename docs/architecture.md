@@ -28,7 +28,7 @@ read [concepts](concepts.md). To build and test, see
 | `ws_h1_upgrade` | Public helper | HTTP/1.1 upgrade: validate request and response, build headers, accept key. Pure. |
 | `ws_h2_upgrade` | Public helper | RFC 8441 extended CONNECT: validate, build headers. Pure. |
 | `ws_h3_upgrade` | Public helper | RFC 9220: same shape as HTTP/2, delegates to `ws_h2_upgrade`. |
-| `ws_client` | Integration | `ws://` and `wss://` client: dial, HTTP/1.1 handshake, start a client session. |
+| `ws_client` | Integration | `ws://` and `wss://` client: resolve the host, try its addresses, TLS, HTTP/1.1 handshake, start a client session. |
 | `ws_transport_gen_tcp`, `ws_transport_ssl` | Adapters | Pull transports over `gen_tcp` and `ssl`. |
 | `ws_h1_tcp_server` | Reference, support | Small HTTP/1.1 acceptor used by the examples and the tests. Not meant for production traffic. |
 | `ws_app`, `ws_sup` | Support | The `ws` application; the supervisor has no children. |
@@ -78,6 +78,14 @@ Client side, `ws_client:connect/2` does the mirror: `dial/5`,
 `ws_h1_upgrade:validate_response/2`), `verify_accept/6`, then
 `start_session/6` with the bytes read past the 101 as `initial_data`.
 
+`dial/5` opens TCP with `connect_tcp/5`. An IP literal is connected to
+directly. A name goes through `resolve/3` (IPv6 and IPv4 lookups,
+ordered by `order_addrs/2`) and `dial_addrs/3`, which tries each
+address with an equal share of the time left. For `wss`, TLS then runs
+over that socket with the URL's name as SNI, so the certificate is
+checked against the name. TCP options found in `ssl_opts` are moved
+to the TCP connect (`socket_option/1`).
+
 ## The session state machine
 
 `ws_session` uses `gen_statem` with one function per state. What each
@@ -114,6 +122,7 @@ and new stream data are processed depends on it.
 | RFC 7692 permessage-deflate | `ws_deflate`, plus `encode_out/3`, `init_deflate_state/3` and the `compressed` branch of `handle_message/3` in `ws_session` |
 | RFC 8441 (HTTP/2) | `ws_h2_upgrade` |
 | RFC 9220 (HTTP/3) | `ws_h3_upgrade` |
+| RFC 8305 address order (no racing) | `ws_client` (`resolve/3`, `order_addrs/2`, `dial_addrs/3`) |
 
 ## Tests
 
@@ -124,7 +133,7 @@ and new stream data are processed depends on it.
 | Handshakes | `ws_h1_upgrade_tests`, `ws_h2_upgrade_tests`, `ws_h3_upgrade_tests` |
 | Compression | `ws_deflate_tests`, `ws_client_SUITE` |
 | Session | `ws_session_SUITE`, `ws_security_SUITE` |
-| Client | `ws_client_SUITE` |
+| Client | `ws_client_SUITE`; name lookup, address order, `tcp_opts` and the TLS name check in `ws_client_dial_SUITE` and `ws_client_dial_tests` |
 | Examples and reference server | `ws_examples_SUITE` |
 | Code in the docs | `ws_docs_snippets_SUITE` |
 

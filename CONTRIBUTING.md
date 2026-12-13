@@ -83,6 +83,14 @@ Test it by driving `ws_session:start/1` directly, as
 matching `_tests` module. Add the new error reason to
 `docs/errors.md`.
 
+**Change how the client reaches a host** (name lookup, address order,
+timeouts, `tcp_opts`). `ws_client`: `connect_tcp/5`, `resolve/3`,
+`order_addrs/2`, `dial_addrs/3`. `ws_client_dial_SUITE` serves test
+names from the VM's hosts table (`inet_db`, lookup `[file]`), so no
+test leaves the host; `ws_client_dial_tests` drives the address loop
+with a fake connect function. Those two functions are exported only
+when compiled with `TEST`.
+
 **Change permessage-deflate.** Negotiation and the codec are in
 `ws_deflate`; the session applies it in `encode_out/3`,
 `init_deflate_state/3` and the `compressed` branch of
