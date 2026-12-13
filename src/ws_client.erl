@@ -26,6 +26,10 @@
 
 -export([connect/2]).
 
+-ifdef(TEST).
+-export([dial_addrs/3, order_addrs/2]).
+-endif.
+
 -type url() :: binary() | string().
 -type opts() :: #{
     handler            := module(),
@@ -40,6 +44,10 @@
     timeout            => timeout(),
     max_handshake_size => pos_integer(),
     ssl_opts           => list(),
+    %% Options for the TCP socket, for ws:// and wss:// alike: a family
+    %% (`inet' or `inet6', which wins over the IPv6-first order), a
+    %% source address `{ip, Addr}', keepalive, ...
+    tcp_opts           => [gen_tcp:connect_option()],
     parser_opts        => map(),
     idle_timeout       => timeout(),
     close_timeout      => timeout()
@@ -118,31 +126,155 @@ with_port(Host, PortBin) ->
 %% ---------------------------------------------------------------------
 %% Dial + upgrade
 
-dial(ws, Host, Port, _Opts, Timeout) ->
-    case gen_tcp:connect(host_arg(Host), Port,
-                         [binary, {active, false}, {packet, 0}], Timeout) of
+dial(ws, Host, Port, Opts, Timeout) ->
+    case connect_tcp(Host, Port, tcp_opts(Opts), family(Opts), Timeout) of
         {ok, Sock} -> {ok, ws_transport_gen_tcp, Sock};
         Err -> Err
     end;
 dial(wss, Host, Port, Opts, Timeout) ->
+    %% TCP first, then TLS over that socket: the address loop and
+    %% tcp_opts apply as for ws://, and the certificate is checked
+    %% against the name in the URL (server_name_indication), not
+    %% against whichever address answered.
+    Start = erlang:monotonic_time(millisecond),
     BaseOpts = [binary, {active, false},
                 {verify, verify_peer},
                 {cacerts, public_key:cacerts_get()},
                 {server_name_indication, binary_to_list(Host)}],
-    SslOpts = merge_ssl_opts(BaseOpts, maps:get(ssl_opts, Opts, [])),
-    case ssl:connect(host_arg(Host), Port, SslOpts, Timeout) of
-        {ok, Sock} -> {ok, ws_transport_ssl, Sock};
+    {SockFromSsl, UserSsl} = lists:partition(fun socket_option/1,
+                                             maps:get(ssl_opts, Opts, [])),
+    SslOpts = merge_ssl_opts(BaseOpts, UserSsl),
+    TcpOpts = tcp_opts(Opts#{tcp_opts => SockFromSsl ++
+                                         maps:get(tcp_opts, Opts, [])}),
+    case connect_tcp(Host, Port, TcpOpts, family(Opts), Timeout) of
+        {ok, Tcp} ->
+            case ssl:connect(Tcp, SslOpts, remaining(Timeout, Start)) of
+                {ok, Sock} -> {ok, ws_transport_ssl, Sock};
+                Err ->
+                    _ = gen_tcp:close(Tcp),
+                    Err
+            end;
         Err -> Err
     end.
 
-%% An IP literal (v4 or v6) is passed as a parsed address tuple so the
-%% socket layer infers the right family; a hostname is resolved by name.
-host_arg(Host) ->
+tcp_opts(Opts) ->
+    [binary, {active, false}, {packet, 0} | maps:get(tcp_opts, Opts, [])].
+
+%% The address family the caller asked for, if any: `inet' or `inet6'
+%% in tcp_opts, or implied by a source address `{ip, Addr}'. `inet6' in
+%% ssl_opts, the workaround before tcp_opts existed, still counts.
+family(Opts) ->
+    Hints = [F || O <- maps:get(ssl_opts, Opts, []) ++
+                       maps:get(tcp_opts, Opts, []),
+                  F <- [family_hint(O)], F =/= none],
+    case Hints of
+        [] -> any;
+        _ -> lists:last(Hints)
+    end.
+
+family_hint(inet) -> inet;
+family_hint(inet6) -> inet6;
+family_hint({ip, Addr}) when tuple_size(Addr) =:= 4 -> inet;
+family_hint({ip, Addr}) when tuple_size(Addr) =:= 8 -> inet6;
+family_hint(_) -> none.
+
+%% Options of the TCP socket itself. Before tcp_opts existed callers
+%% passed them in ssl_opts, and ssl:connect/4 applied them when it
+%% opened the socket. ssl:connect/3 on an open socket ignores them, so
+%% they move to the TCP connect. Options TLS handles itself (mode,
+%% active, packet, ...) stay in ssl_opts.
+socket_option(inet) -> true;
+socket_option(inet6) -> true;
+socket_option({Key, _}) ->
+    lists:member(Key, [ip, port, ifaddr, fd, local, netns, bind_to_device,
+                       tcp_module, inet_backend, keepalive, nodelay,
+                       linger, recbuf, sndbuf, buffer, priority, tos,
+                       tclass, ttl, reuseaddr, reuseport, delay_send,
+                       dontroute, send_timeout, send_timeout_close,
+                       high_watermark, low_watermark, show_econnreset,
+                       exit_on_close, ipv6_v6only]);
+socket_option(_) -> false.
+
+%% An IP literal (v4 or v6) is connected to as is. A name is resolved
+%% for both families and its addresses tried in turn, IPv6 first.
+connect_tcp(Host, Port, SockOpts, Family, Timeout) ->
     HostStr = binary_to_list(Host),
     case inet:parse_address(HostStr) of
-        {ok, Addr}  -> Addr;
-        {error, _}  -> HostStr
+        {ok, Addr} ->
+            gen_tcp:connect(Addr, Port, SockOpts, Timeout);
+        {error, _} ->
+            Start = erlang:monotonic_time(millisecond),
+            case resolve(HostStr, Family, Timeout) of
+                {ok, Addrs} ->
+                    dial_addrs(Addrs,
+                               fun(A, T) ->
+                                   gen_tcp:connect(A, Port, SockOpts, T)
+                               end,
+                               remaining(Timeout, Start));
+                {error, _} = E ->
+                    E
+            end
     end.
+
+%% Addresses of `Name', IPv6 and IPv4 alternating, IPv6 first (RFC 8305
+%% section 4). An error only when no family resolves. The lookups count
+%% against the caller's timeout like the connects.
+resolve(Name, Family, Timeout) ->
+    Start = erlang:monotonic_time(millisecond),
+    V6 = case Family of
+        inet -> [];
+        _ -> [A || A <- getaddrs(Name, inet6, Timeout), not v4_mapped(A)]
+    end,
+    V4 = case Family of
+        inet6 -> [];
+        _ -> getaddrs(Name, inet, remaining(Timeout, Start))
+    end,
+    case {order_addrs(V6, V4), remaining(Timeout, Start)} of
+        {[], 0} -> {error, timeout};
+        {[], _} -> {error, nxdomain};
+        {Addrs, _} -> {ok, Addrs}
+    end.
+
+getaddrs(Name, Family, Timeout) ->
+    case inet:getaddrs(Name, Family, Timeout) of
+        {ok, Addrs} -> Addrs;
+        {error, _} -> []
+    end.
+
+%% Some resolvers answer an inet6 query for an IPv4-only name with
+%% ::ffff:a.b.c.d; the IPv4 list already has those.
+v4_mapped({0, 0, 0, 0, 0, 16#ffff, _, _}) -> true;
+v4_mapped(_) -> false.
+
+order_addrs([], V4) -> V4;
+order_addrs(V6, []) -> V6;
+order_addrs([A6 | V6], [A4 | V4]) -> [A6, A4 | order_addrs(V6, V4)].
+
+%% Try each address in turn and stop at the first that connects. The
+%% whole loop stays within `Timeout': each attempt gets an equal share
+%% of what is left, so one unreachable address cannot use up the time
+%% of the others. Returns the last error when none connects.
+dial_addrs(Addrs, Connect, Timeout) ->
+    dial_addrs(Addrs, Connect, Timeout,
+               erlang:monotonic_time(millisecond), {error, timeout}).
+
+dial_addrs([], _Connect, _Timeout, _Start, LastErr) ->
+    LastErr;
+dial_addrs([Addr | Rest] = Addrs, Connect, Timeout, Start, LastErr) ->
+    case remaining(Timeout, Start) of
+        0 ->
+            LastErr;
+        infinity ->
+            next_addr(Connect(Addr, infinity), Rest, Connect, Timeout, Start);
+        Left ->
+            Share = max(1, Left div length(Addrs)),
+            next_addr(Connect(Addr, Share), Rest, Connect, Timeout, Start)
+    end.
+
+next_addr({ok, _} = Ok, _Rest, _Connect, _Timeout, _Start) ->
+    Ok;
+next_addr({error, _} = Err, Rest, Connect, Timeout, Start) ->
+    dial_addrs(Rest, Connect, Timeout, Start, Err).
 
 merge_ssl_opts(Base, User) ->
     %% Let the user override any base option.

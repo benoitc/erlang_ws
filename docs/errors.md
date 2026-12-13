@@ -127,10 +127,12 @@ Besides the handshake errors above, `ws:connect/2` returns:
 | `Reason`                 | Meaning                                                      |
 |--------------------------|--------------------------------------------------------------|
 | `invalid_url`            | The URL could not be parsed.                                 |
+| `nxdomain`               | The host name has no IPv6 and no IPv4 address (or none of the family pinned in `tcp_opts`). |
+| `timeout`                | No address connected, or the TLS handshake did not finish, within `timeout`. |
 | `invalid_scheme`         | The scheme is not `ws` or `wss`.                             |
 | `{invalid_port, Bin}`    | The port is not an integer in 0..65535.                      |
 | `bad_http_response`      | The server's reply is not an HTTP/1.1 response.              |
-| any `gen_tcp` / `ssl` error | From the connect itself, for example `econnrefused`.      |
+| any `gen_tcp` / `ssl` error | From the connect itself, for example `econnrefused`. With several addresses, the error of the last one tried. |
 
 ## Transport errors
 

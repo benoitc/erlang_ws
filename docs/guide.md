@@ -147,8 +147,9 @@ talk(Url) ->
 | `extensions`     | `[]`     | offered in `Sec-WebSocket-Extensions` |
 | `origin`         | unset    | `Origin:` header                    |
 | `extra_headers`  | `[]`     | verbatim extra request headers      |
-| `timeout`        | 15000    | handshake read timeout (ms)         |
+| `timeout`        | 15000    | connect, then handshake read (ms)   |
 | `ssl_opts`       | see note | extra `ssl:connect` options         |
+| `tcp_opts`       | `[]`     | `gen_tcp` options, `ws://` and `wss://` |
 | `parser_opts`    | `#{}`    | `ws_frame:init_parser/1` options    |
 | `compress`       | `false`  | offer permessage-deflate (RFC 7692) |
 | `idle_timeout`   | 60000    | see [Limits and timeouts](#limits-and-timeouts) |
@@ -156,7 +157,29 @@ talk(Url) ->
 
 **TLS defaults.** `wss://` connects with `verify_peer` + OS CA trust
 + SNI; pass `ssl_opts => [...]` to override any key (the user's
-`ssl_opts` win).
+`ssl_opts` win). The certificate is checked against the host name in
+the URL, whichever of its addresses answered.
+
+**Host names and addresses.** A host name is looked up for both IPv6
+and IPv4, and its addresses are tried one after the other, IPv6 first,
+until one connects. The lookups, the connects and the TLS handshake
+share `timeout`; then the HTTP upgrade gets `timeout` again. An IP
+literal (`ws://127.0.0.1:8080/`, `ws://[::1]:8080/`) is connected to
+directly. The request's `Host` header always carries the name and port
+from the URL.
+
+`tcp_opts` go to the TCP socket, for `ws://` and `wss://` alike. Use
+them for keepalive, a source address (`{ip, Addr}`), or to pin the
+family: `inet` or `inet6` there (or a source address of that family)
+replaces the IPv6-first order. TCP options you already pass in
+`ssl_opts` still reach the socket; when both set one, `tcp_opts` wins.
+
+```erlang
+ws:connect(Url,
+    #{handler      => my_handler,
+      handler_opts => #{},
+      tcp_opts     => [inet, {keepalive, true}]}).
+```
 
 ## Sending frames from the outside
 

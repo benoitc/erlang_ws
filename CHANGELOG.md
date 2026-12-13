@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Connecting to a host name that has only IPv6 addresses failed with
+  nxdomain; ws_client now tries the name's IPv6 then IPv4 addresses.
+  New tcp_opts option.
+
 ## [0.6.0] - 2026-12-12
 
 ### Fixed

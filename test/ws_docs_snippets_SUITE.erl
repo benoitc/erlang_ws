@@ -24,6 +24,7 @@
          guide_sending_frames_snippet/1,
          guide_closing_snippet/1,
          guide_limits_snippet/1,
+         guide_tcp_opts_snippet/1,
          readme_echo_server_snippet/1,
          readme_echo_client_snippet/1,
          errors_ws_close_module_snippet/1,
@@ -36,6 +37,7 @@ all() ->
      guide_sending_frames_snippet,
      guide_closing_snippet,
      guide_limits_snippet,
+     guide_tcp_opts_snippet,
      readme_echo_server_snippet,
      readme_echo_client_snippet,
      errors_ws_close_module_snippet,
@@ -156,6 +158,29 @@ guide_closing_snippet(_Config) ->
         after 2000 ->
             ct:fail(close_did_not_terminate_session)
         end
+    after
+        ws_h1_tcp_server:stop(Server)
+    end.
+
+%% ---------------------------------------------------------------------
+%% docs/guide.md — "Running a client", the `tcp_opts' example: the
+%% options reach the client's socket.
+
+guide_tcp_opts_snippet(_Config) ->
+    {ok, Server} = ws_h1_tcp_server:start_link(
+        #{port => 0, handler => echo_server, handler_opts => #{}}),
+    try
+        {ok, Port} = ws_h1_tcp_server:port(Server),
+        Url = url(Port, <<"/">>),
+        {ok, Conn} =
+            ws:connect(Url,
+                #{handler      => snippet_client_relay,
+                  handler_opts => #{notify => self()},
+                  tcp_opts     => [inet, {keepalive, true}]}),
+        {_State, St} = sys:get_state(Conn),
+        ?assertEqual({ok, [{keepalive, true}]},
+                     inet:getopts(element(3, St), [keepalive])),
+        ws:close(Conn, 1000, <<>>)
     after
         ws_h1_tcp_server:stop(Server)
     end.
