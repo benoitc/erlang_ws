@@ -84,12 +84,13 @@ matching `_tests` module. Add the new error reason to
 `docs/errors.md`.
 
 **Change how the client reaches a host** (name lookup, address order,
-timeouts, `tcp_opts`). `ws_client`: `connect_tcp/5`, `resolve/3`,
-`order_addrs/2`, `dial_addrs/3`. `ws_client_dial_SUITE` serves test
-names from the VM's hosts table (`inet_db`, lookup `[file]`), so no
-test leaves the host; `ws_client_dial_tests` drives the address loop
-with a fake connect function. Those two functions are exported only
-when compiled with `TEST`.
+the Happy Eyeballs race, timeouts). That is `ws_happy`; the options
+that feed it (`family`, `happy_eyeballs`, `connection_attempt_delay`,
+`tcp_opts`) are read in `ws_client`. `ws_client_dial_SUITE` serves
+test names from the VM's hosts table (`inet_db`, lookup `[file]`), so
+no test leaves the host; `ws_happy_tests` drives the race with a fake
+connect function to check the order, the delay, the timeout and that
+losing sockets are closed.
 
 **Change permessage-deflate.** Negotiation and the codec are in
 `ws_deflate`; the session applies it in `encode_out/3`,

@@ -25,7 +25,9 @@
          tcp_opts_family_wins/1,
          tcp_opts_reach_the_socket/1,
          ssl_opts_inet6_still_works/1,
-         ssl_opts_socket_options_still_apply/1]).
+         ssl_opts_socket_options_still_apply/1,
+         family_option_wins/1,
+         happy_eyeballs_off_tries_in_turn/1]).
 
 -define(V6, {0,0,0,0,0,0,0,1}).
 -define(V4, {127,0,0,1}).
@@ -40,7 +42,9 @@ all() ->
      tcp_opts_family_wins,
      tcp_opts_reach_the_socket,
      ssl_opts_inet6_still_works,
-     ssl_opts_socket_options_still_apply].
+     ssl_opts_socket_options_still_apply,
+     family_option_wins,
+     happy_eyeballs_off_tries_in_turn].
 
 init_per_suite(Config) ->
     {ok, _} = application:ensure_all_started(ws),
@@ -106,8 +110,7 @@ wss_checks_certificate_against_name(_Config) ->
     end.
 
 both_families_prefers_ipv6(_Config) ->
-    {S6, Port} = server(v6, ?V6, 0, #{}),
-    {S4, Port} = server(v4, ?V4, Port, #{}),
+    {S6, S4, Port} = dual_server(),
     try
         {ok, Conn} = connect(<<"ws">>, <<"both.test">>, Port, #{}),
         ?assertEqual(v6, landed_on()),
@@ -136,8 +139,7 @@ name_that_does_not_resolve(_Config) ->
 
 tcp_opts_family_wins(_Config) ->
     %% A family in tcp_opts overrides the IPv6-first order.
-    {S6, Port} = server(v6, ?V6, 0, #{}),
-    {S4, Port} = server(v4, ?V4, Port, #{}),
+    {S6, S4, Port} = dual_server(),
     try
         {ok, C4} = connect(<<"ws">>, <<"both.test">>, Port,
                            #{tcp_opts => [inet]}),
@@ -196,6 +198,31 @@ ssl_opts_socket_options_still_apply(_Config) ->
         ws_h1_tcp_server:stop(S4)
     end.
 
+family_option_wins(_Config) ->
+    {S6, S4, Port} = dual_server(),
+    try
+        {ok, C} = connect(<<"ws">>, <<"both.test">>, Port,
+                          #{family => inet, tcp_opts => [inet6]}),
+        ?assertEqual(v4, landed_on()),
+        ok = ws:close(C, 1000, <<>>)
+    after
+        ws_h1_tcp_server:stop(S6),
+        ws_h1_tcp_server:stop(S4)
+    end.
+
+happy_eyeballs_off_tries_in_turn(_Config) ->
+    %% Without the race the addresses are tried one after the other:
+    %% ::1 refuses, 127.0.0.1 answers.
+    {S4, Port} = server(v4, ?V4, 0, #{}),
+    try
+        {ok, C} = connect(<<"ws">>, <<"both.test">>, Port,
+                          #{happy_eyeballs => false, timeout => 2000}),
+        ?assertEqual(v4, landed_on()),
+        ok = ws:close(C, 1000, <<>>)
+    after
+        ws_h1_tcp_server:stop(S4)
+    end.
+
 %% ---------------------------------------------------------------------
 %% Helpers
 
@@ -208,6 +235,23 @@ server(Tag, IP, Port, Extra) ->
           handler_opts => #{mode => echo, notify => Relay}}, Extra)),
     {ok, P} = ws_h1_tcp_server:port(S),
     {S, P}.
+
+%% Echo servers on ::1 and 127.0.0.1 with the same port. The port the
+%% system picks for ::1 can be taken on 127.0.0.1; then pick again.
+dual_server() ->
+    dual_server(10).
+
+dual_server(0) ->
+    error(no_common_port);
+dual_server(N) ->
+    {S6, Port} = server(v6, ?V6, 0, #{}),
+    try server(v4, ?V4, Port, #{}) of
+        {S4, Port} -> {S6, S4, Port}
+    catch
+        error:{badmatch, {error, eaddrinuse}} ->
+            ws_h1_tcp_server:stop(S6),
+            dual_server(N - 1)
+    end.
 
 relay(Parent, Tag) ->
     receive {ws_test, Msg} -> Parent ! {Tag, Msg} end,

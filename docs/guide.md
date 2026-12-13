@@ -150,6 +150,9 @@ talk(Url) ->
 | `timeout`        | 15000    | connect, then handshake read (ms)   |
 | `ssl_opts`       | see note | extra `ssl:connect` options         |
 | `tcp_opts`       | `[]`     | `gen_tcp` options, `ws://` and `wss://` |
+| `happy_eyeballs` | `true`   | race a host name's addresses (RFC 8305) |
+| `family`         | `any`    | resolve `inet` or `inet6` only      |
+| `connection_attempt_delay` | 250 | ms between two attempts in the race |
 | `parser_opts`    | `#{}`    | `ws_frame:init_parser/1` options    |
 | `compress`       | `false`  | offer permessage-deflate (RFC 7692) |
 | `idle_timeout`   | 60000    | see [Limits and timeouts](#limits-and-timeouts) |
@@ -161,17 +164,27 @@ talk(Url) ->
 the URL, whichever of its addresses answered.
 
 **Host names and addresses.** A host name is looked up for both IPv6
-and IPv4, and its addresses are tried one after the other, IPv6 first,
-until one connects. The lookups, the connects and the TLS handshake
-share `timeout`; then the HTTP upgrade gets `timeout` again. An IP
-literal (`ws://127.0.0.1:8080/`, `ws://[::1]:8080/`) is connected to
-directly. The request's `Host` header always carries the name and port
-from the URL.
+and IPv4, and its addresses are raced the way RFC 8305 (Happy
+Eyeballs) describes, as erlang_quic does: IPv6 and IPv4 alternate,
+IPv6 first; the next address is tried after
+`connection_attempt_delay` (250 ms) or as soon as an attempt fails,
+while the earlier attempts keep going; the first to connect is used
+and the others are closed. A broken IPv6 path therefore costs you
+250 ms, not your whole timeout. With `happy_eyeballs => false` the
+addresses are tried one after the other, each with an equal share of
+the time left.
+
+The lookups, the connects and the TLS handshake share `timeout`; then
+the HTTP upgrade gets `timeout` again. An IP literal
+(`ws://127.0.0.1:8080/`, `ws://[::1]:8080/`) is connected to directly.
+The request's `Host` header always carries the name and port from the
+URL.
 
 `tcp_opts` go to the TCP socket, for `ws://` and `wss://` alike. Use
-them for keepalive, a source address (`{ip, Addr}`), or to pin the
-family: `inet` or `inet6` there (or a source address of that family)
-replaces the IPv6-first order. TCP options you already pass in
+them for keepalive or a source address (`{ip, Addr}`). To use one
+family only, set `family => inet` or `family => inet6`; `inet` or
+`inet6` in `tcp_opts`, or a source address of one family, does the
+same when `family` is not set. TCP options you already pass in
 `ssl_opts` still reach the socket; when both set one, `tcp_opts` wins.
 
 ```erlang

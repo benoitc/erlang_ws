@@ -12,32 +12,34 @@ The next run should update this file instead of starting over.
 
 What changed since 0.6.0: `f599ac5` ("fix hex publish", on the local
 `main` only, not pushed yet) and branch `fix/client-ipv6-dial`
-(`ws_client` resolves host names for IPv6 and IPv4, new `tcp_opts`).
+(`ws_client` looks up host names for IPv6 and IPv4 and races their
+addresses with Happy Eyeballs; new `tcp_opts`, `happy_eyeballs`,
+`family` and `connection_attempt_delay` options).
 
 Findings:
 
-- **U1, blocks the release PR.** `f599ac5` removes `rebar3_hex` from
-  `project_plugins`. CI's "Docs + hex build" job runs
-  `rebar3 hex build`, and CI has no global plugins: with an empty
-  global config the command fails with "Command hex not found". The
-  first push of that commit will turn CI red. See question 6.
+- **U1, fixed on the branch.** `f599ac5` removes `rebar3_hex` from
+  `project_plugins`; CI's "Docs + hex build" job runs
+  `rebar3 hex build` and has no global plugins, so it would have
+  failed with "Command hex not found". The maintainer publishes to Hex
+  with a global plugin, so the CI job now installs `rebar3_hex` the
+  same way before building the package.
 - **U2, done on the branch.** `docs/architecture.md` (module map,
   client flow, specification table, tests table) and
   `CONTRIBUTING.md` ("If you want to change how the client reaches a
-  host") now describe the address loop, `tcp_opts` and the new test
-  suites. `guide.md` and `errors.md` were updated with the change.
-- **U3, can wait.** `ws_client` grew from 346 to 478 lines and from 21
-  to 31 functions, with one export. It now does five things: URL
-  parsing, name lookup and the address loop (about 110 lines), TLS
-  setup, the HTTP/1.1 upgrade, and starting the session. The longest
-  functions are `start_session` (48 lines), `upgrade` (38) and `dial`
-  (31). Primary problem: **module organisation**, minor. The address
-  loop (`connect_tcp/5`, `resolve/3`, `order_addrs/2`, `dial_addrs/3`,
-  `socket_option/1`) has clear edges and could become its own module
-  if a second caller needs it; until then the docs above are enough.
-- **U4, can wait.** `ws_client` exports two functions only under
-  `-ifdef(TEST)` so eunit can drive the address loop. That is new in
-  this repository; it is mentioned in `CONTRIBUTING.md`.
+  host") describe the address race, `tcp_opts` and the new tests;
+  `guide.md` and `errors.md` were updated with the change.
+- **U3, done on the branch.** With Happy Eyeballs, `ws_client` would
+  have grown from 346 to 616 lines and 21 to 42 functions, with a
+  process-based race (about 100 lines of processes, messages and
+  timers) inside a module about URLs and HTTP. The race and the name
+  lookup moved to `ws_happy` (274 lines, 20 functions), as
+  `quic_happy` in erlang_quic and `hackney_happy` in hackney;
+  `ws_client` (415 lines, 25 functions) is back to URLs, options, TLS
+  and the upgrade.
+- **U4, resolved.** The test-only exports went away with the move:
+  `ws_happy` exports its helpers for the unit tests, as `quic_happy`
+  does.
 - **U5, can wait.** How a release is cut and published (version bump
   PR, tag, GitHub release, Hex publish by the maintainer) is written
   nowhere in the repository. A short "Releasing" section in
@@ -45,10 +47,8 @@ Findings:
 
 New questions:
 
-6. **Hex plugin.** Should `rebar3_hex` go back into `project_plugins`,
-   or should CI install it (a global rebar3 config in the docs job), or
-   should the `rebar3 hex build` step go? Why it was removed is not in
-   the commit.
+6. **Hex plugin.** Answered: the maintainer publishes with a global
+   plugin; CI installs one to check the package builds.
 7. **Release steps.** Do you want the release procedure in
    `CONTRIBUTING.md`, or kept out of the repository?
 
