@@ -1,6 +1,7 @@
 %% @doc Mechanically verify that every code example in README.md,
-%% `docs/guide.md', `docs/errors.md' and the "Starting the session
-%% yourself" example of `docs/embedding.md' works as written.
+%% `docs/guide.md', `docs/errors.md' and the complete examples of
+%% `docs/embedding.md' (starting a session by hand, the push transport,
+%% server-side permessage-deflate) works as written.
 %%
 %% The pattern: each snippet is kept as its own tiny test-only
 %% module (e.g. `snippet_greet_handler'), copied VERBATIM from the
@@ -28,7 +29,9 @@
          readme_echo_server_snippet/1,
          readme_echo_client_snippet/1,
          errors_ws_close_module_snippet/1,
-         embedding_start_session_snippet/1]).
+         embedding_start_session_snippet/1,
+         embedding_push_transport_snippet/1,
+         embedding_deflate_snippet/1]).
 
 all() ->
     [guide_minimal_handler_snippet,
@@ -41,7 +44,9 @@ all() ->
      readme_echo_server_snippet,
      readme_echo_client_snippet,
      errors_ws_close_module_snippet,
-     embedding_start_session_snippet].
+     embedding_start_session_snippet,
+     embedding_push_transport_snippet,
+     embedding_deflate_snippet].
 
 init_per_suite(Config) ->
     {ok, _} = application:ensure_all_started(ws),
@@ -273,6 +278,91 @@ embedding_start_session_snippet(_Config) ->
     ok = gen_tcp:send(Client, ws_frame:encode({text, <<"hi">>}, client)),
     ?assertEqual({text, <<"hi">>}, recv_one(Client, 2000)),
     ok = gen_tcp:close(Client).
+
+%% ---------------------------------------------------------------------
+%% docs/embedding.md — "A push transport"
+%%
+%% A session over the push transport, with the stream pushing the
+%% client's first frame before the session is activated: it is held,
+%% then echoed once the session opens.
+
+embedding_push_transport_snippet(_Config) ->
+    Test = self(),
+    Stream = spawn_link(fun() -> stream(Test, Test) end),
+    {ok, Pid} = ws_session:start(#{transport    => snippet_pipe_transport,
+                                   handle       => Stream,
+                                   role         => server,
+                                   handler      => echo_server,
+                                   handler_opts => #{}}),
+    ok = snippet_pipe_transport:controlling_process(Stream, Pid),
+    Stream ! {from_peer, iolist_to_binary(
+                           ws_frame:encode({text, <<"early">>}, client))},
+    ok = ws_session:activate(Pid),
+    ?assertEqual({text, <<"early">>}, from_stream(Stream)),
+    ok = ws_session:stop(Pid).
+
+%% The stream: pushes what the peer sends to its owner, hands what the
+%% session sends to the test.
+stream(Owner, Test) ->
+    receive
+        {owner, Pid} -> stream(Pid, Test);
+        {from_peer, Bin} -> Owner ! {pipe, self(), {data, Bin}}, stream(Owner, Test);
+        {send, Bin} -> Test ! {to_peer, self(), Bin}, stream(Owner, Test);
+        close -> ok
+    end.
+
+from_stream(Stream) ->
+    receive
+        {to_peer, Stream, Bin} ->
+            {ok, [Msg | _], _} =
+                ws_frame:parse(ws_frame:init_parser(#{role => client}), Bin),
+            Msg
+    after 2000 -> error(no_frame_from_session)
+    end.
+
+%% ---------------------------------------------------------------------
+%% docs/embedding.md — "Compression (permessage-deflate)"
+%%
+%% A server whose upgrade is the snippet; a client asking for
+%% compression gets a compressed session and its echo back.
+
+embedding_deflate_snippet(_Config) ->
+    {ok, L} = gen_tcp:listen(0, [binary, {active, false}, {packet, 0},
+                                 {ip, {127,0,0,1}}]),
+    {ok, Port} = inet:port(L),
+    Test = self(),
+    spawn_link(fun() ->
+        {ok, Sock} = gen_tcp:accept(L, 2000),
+        Headers = read_headers(Sock),
+        Test ! {accepted, snippet_deflate_upgrade:upgrade_with_deflate(
+                            Sock, Headers, echo_server)}
+    end),
+    {ok, Conn} = ws:connect(url(Port, <<"/">>),
+        #{handler      => snippet_client_relay,
+          handler_opts => #{notify => self()},
+          compress     => true}),
+    receive {accepted, {ok, _}} -> ok after 2000 -> error(no_accept) end,
+    %% The client session runs compressed: the server agreed.
+    {_State, St} = sys:get_state(Conn),
+    ?assertMatch(#{inflate := _}, element(11, St)),
+    ws:send(Conn, {text, <<"squeeze">>}),
+    ?assertEqual({ws, {text, <<"squeeze">>}}, wait(2000)),
+    ws:close(Conn, 1000, <<>>),
+    gen_tcp:close(L).
+
+%% Request line and headers of an upgrade request, as {Name, Value}.
+read_headers(Sock) ->
+    {ok, Bin} = gen_tcp:recv(Sock, 0, 2000),
+    {ok, {http_request, _, _, _}, Rest} = erlang:decode_packet(http_bin, Bin, []),
+    headers(Rest, []).
+
+headers(Bin, Acc) ->
+    case erlang:decode_packet(httph_bin, Bin, []) of
+        {ok, http_eoh, _} -> lists:reverse(Acc);
+        {ok, {http_header, _, Name, _, Value}, Rest} ->
+            N = if is_atom(Name) -> atom_to_binary(Name); true -> Name end,
+            headers(Rest, [{N, Value} | Acc])
+    end.
 
 %% ---------------------------------------------------------------------
 %% helpers

@@ -40,19 +40,32 @@ Findings:
 - **U4, resolved.** The test-only exports went away with the move:
   `ws_happy` exports its helpers for the unit tests, as `quic_happy`
   does.
-- **U5, can wait.** How a release is cut and published (version bump
-  PR, tag, GitHub release, Hex publish by the maintainer) is written
-  nowhere in the repository. A short "Releasing" section in
-  `CONTRIBUTING.md` would do. See question 7.
+- **U5, done on the branch, contributor side only.** `CONTRIBUTING.md`
+  has a "Releases" section: contributors add a CHANGELOG line and flag
+  breaking changes; the maintainer bumps, tags and publishes. The
+  maintainer's own procedure stays out of the repository (question 7).
 
 New questions:
 
 6. **Hex plugin.** Answered: the maintainer publishes with a global
    plugin; CI installs one to check the package builds.
-7. **Release steps.** Do you want the release procedure in
-   `CONTRIBUTING.md`, or kept out of the repository?
+7. **Release steps.** Answered: kept out of the repository; only the
+   contributor's side is in `CONTRIBUTING.md`.
 
-Questions 3, 4 and 5 from the first review are still open.
+Questions 3 and 5 from the first review, answered by documentation:
+
+- **3, push transports.** Supported as a first-class case.
+  `docs/features.md` says both pull and push transports are
+  supported; `docs/embedding.md` has a complete push transport example,
+  run by `ws_docs_snippets_SUITE` with data pushed before activation.
+  No push transport ships in the library: the H2 and H3 ones stay with
+  the HTTP stack.
+- **5, deflate on the server.** `ws_h1_tcp_server` does not negotiate
+  it, as intended for a reference server; `docs/embedding.md` shows
+  how an embedder does (a tested `upgrade_with_deflate/3`), and the
+  guide and features page link to it.
+
+Question 4 (why `ws_sup` exists) is still open.
 
 ## Status (2026-12-12, after the maintainer's decisions)
 

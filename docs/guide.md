@@ -266,9 +266,10 @@ directions if the server agrees. On the server, pass the offered
 `extensions` from the validated request to `ws_deflate:negotiate/2`;
 on `{ok, Header, Negotiated}`, put `Header` in the 101 with
 `ws_h1_upgrade:response_headers(Info, #{extensions => [Header]})` and
-pass `deflate => Negotiated` to `ws:accept/6`. `ws_h1_tcp_server`
-does not negotiate compression. Other extensions are passed through
-as strings and not run.
+pass `deflate => Negotiated` to `ws:accept/6`;
+[embedding](embedding.md#compression-permessage-deflate) has the code.
+`ws_h1_tcp_server` does not negotiate compression. Other extensions
+are passed through as strings and not run.
 
 ## TLS (`wss://`)
 

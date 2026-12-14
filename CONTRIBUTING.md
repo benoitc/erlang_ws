@@ -53,6 +53,13 @@ Add a line under `## [Unreleased]` in `CHANGELOG.md`, under `Fixed`,
 new and what it means for someone using the library. No code, no
 internal function names.
 
+## Releases
+
+You do not bump the version, move entries out of `[Unreleased]`, tag
+or publish: the maintainer cuts releases. Your part is the CHANGELOG
+line above, and saying in the pull request when a change breaks
+existing callers, so the release gets the right version number.
+
 ## If you want to...
 
 **Change how a frame is parsed or rejected.** The rule belongs in
