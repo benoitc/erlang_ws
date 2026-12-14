@@ -89,6 +89,36 @@ A couple of gotchas learned the hard way:
   `ws:accept/5`. The session handles that after
   `controlling_process/2`.
 
+### Compression (permessage-deflate)
+
+`ws_h1_tcp_server` does not negotiate permessage-deflate; your upgrade
+code does it when you want compressed sessions. Pass the extensions
+the client offered to `ws_deflate:negotiate/2`; on `{ok, Header,
+Negotiated}`, put `Header` in the 101 and give `Negotiated` to
+`ws:accept/6`, and the session compresses and inflates from then on.
+On `ignore` (nothing acceptable offered), answer without the header.
+
+```erlang
+upgrade_with_deflate(Sock, Headers, Handler) ->
+    {ok, Info} = ws_h1_upgrade:validate_request(Headers),
+    {RespOpts, AcceptOpts} =
+        case ws_deflate:negotiate(maps:get(extensions, Info), #{}) of
+            {ok, ExtHeader, Negotiated} ->
+                {#{extensions => [ExtHeader]}, #{deflate => Negotiated}};
+            ignore ->
+                {#{}, #{}}
+        end,
+    Resp = ws_h1_upgrade:response_headers(Info, RespOpts),
+    ok = gen_tcp:send(Sock, format_101(Resp)),
+    ws:accept(ws_transport_gen_tcp, Sock, #{headers => Headers},
+              Handler, #{}, AcceptOpts).
+```
+
+`ws_deflate:negotiate/2` takes your policy as its second argument
+(context takeover, window bits, compression level). The inflated size
+of a message is bounded by the parser's `max_message`, so a
+compression bomb is cut off like an oversized message.
+
 For a ready-made version of this pattern, read
 `src/ws_h1_tcp_server.erl` — it's the exact code above wrapped in an
 acceptor loop.
@@ -249,9 +279,10 @@ peername(Handle)                  -> ... {ok, {ip(), port()}} | {error, term()}.
     can send with its flow-control windows. Livery's `livery_ws_h2`
     and `livery_ws_h3` are push transports.
 
-  Either way, deliver nothing to the session before
-  `controlling_process/2` has run; the session keeps the order of
-  what it receives after that.
+  Both kinds are supported. Either way, deliver nothing to the session
+  before `controlling_process/2` has run; the session keeps the order
+  of what it receives after that, including data a push transport
+  delivers before `ws_session:activate/1`.
 - `classify/2` is called from the session's `handle_info` on *every*
   message. Return `ignore` for messages that are not yours — the
   session will dispatch them to the user handler's `handle_info/2`.
@@ -261,5 +292,46 @@ peername(Handle)                  -> ... {ok, {ip(), port()}} | {error, term()}.
 
 Reference transports:
 
-- `ws_transport_gen_tcp` — plain TCP.
-- `ws_transport_ssl` — OTP `ssl`.
+- `ws_transport_gen_tcp` — plain TCP (pull).
+- `ws_transport_ssl` — OTP `ssl` (pull).
+
+### A push transport
+
+The library ships only pull transports; the H2 and H3 ones live with
+your HTTP stack. This one shows the shape of a push transport, with a
+process standing for the stream:
+
+```erlang
+-module(pipe_transport).
+-behaviour(ws_transport).
+
+-export([send/2, activate/1, close/1, controlling_process/2, classify/2]).
+
+%% The handle is a process standing for one stream of a multiplexed
+%% connection. It sends {pipe, Stream, {data, Bin}} and
+%% {pipe, Stream, closed} to its owner as soon as they happen.
+
+send(Stream, IoData) ->
+    Stream ! {send, iolist_to_binary(IoData)},
+    ok.
+
+activate(_Stream) ->
+    ok.                                   %% push: nothing to ask for
+
+close(Stream) ->
+    Stream ! close,
+    ok.
+
+controlling_process(Stream, Pid) ->
+    Stream ! {owner, Pid},
+    ok.
+
+classify({pipe, Stream, {data, Bin}}, Stream) -> {ws_data, Stream, Bin};
+classify({pipe, Stream, closed}, Stream)      -> {ws_closed, Stream};
+classify(_, _)                                -> ignore.
+```
+
+Start the session with it as in
+[Starting the session yourself](#starting-the-session-yourself). Data
+the stream pushes between `controlling_process/2` and
+`ws_session:activate/1` is held and parsed once the session opens.

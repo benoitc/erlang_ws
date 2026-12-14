@@ -53,6 +53,13 @@ Add a line under `## [Unreleased]` in `CHANGELOG.md`, under `Fixed`,
 new and what it means for someone using the library. No code, no
 internal function names.
 
+## Releases
+
+You do not bump the version, move entries out of `[Unreleased]`, tag
+or publish: the maintainer cuts releases. Your part is the CHANGELOG
+line above, and saying in the pull request when a change breaks
+existing callers, so the release gets the right version number.
+
 ## If you want to...
 
 **Change how a frame is parsed or rejected.** The rule belongs in
@@ -82,6 +89,15 @@ Test it by driving `ws_session:start/1` directly, as
 **Add a handshake check.** `ws_h1_upgrade` or `ws_h2_upgrade`, and the
 matching `_tests` module. Add the new error reason to
 `docs/errors.md`.
+
+**Change how the client reaches a host** (name lookup, address order,
+the Happy Eyeballs race, timeouts). That is `ws_happy`; the options
+that feed it (`family`, `happy_eyeballs`, `connection_attempt_delay`,
+`tcp_opts`) are read in `ws_client`. `ws_client_dial_SUITE` serves
+test names from the VM's hosts table (`inet_db`, lookup `[file]`), so
+no test leaves the host; `ws_happy_tests` drives the race with a fake
+connect function to check the order, the delay, the timeout and that
+losing sockets are closed.
 
 **Change permessage-deflate.** Negotiation and the codec are in
 `ws_deflate`; the session applies it in `encode_out/3`,

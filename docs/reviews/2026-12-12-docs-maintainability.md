@@ -8,6 +8,65 @@ release and which can wait.
 No earlier review exists for this repository; this is the first one.
 The next run should update this file instead of starting over.
 
+## Update 2026-12-14, before the release after 0.6.0
+
+What changed since 0.6.0: `f599ac5` ("fix hex publish", on the local
+`main` only, not pushed yet) and branch `fix/client-ipv6-dial`
+(`ws_client` looks up host names for IPv6 and IPv4 and races their
+addresses with Happy Eyeballs; new `tcp_opts`, `happy_eyeballs`,
+`family` and `connection_attempt_delay` options).
+
+Findings:
+
+- **U1, fixed on the branch.** `f599ac5` removes `rebar3_hex` from
+  `project_plugins`; CI's "Docs + hex build" job runs
+  `rebar3 hex build` and has no global plugins, so it would have
+  failed with "Command hex not found". The maintainer publishes to Hex
+  with a global plugin, so the CI job now installs `rebar3_hex` the
+  same way before building the package.
+- **U2, done on the branch.** `docs/architecture.md` (module map,
+  client flow, specification table, tests table) and
+  `CONTRIBUTING.md` ("If you want to change how the client reaches a
+  host") describe the address race, `tcp_opts` and the new tests;
+  `guide.md` and `errors.md` were updated with the change.
+- **U3, done on the branch.** With Happy Eyeballs, `ws_client` would
+  have grown from 346 to 616 lines and 21 to 42 functions, with a
+  process-based race (about 100 lines of processes, messages and
+  timers) inside a module about URLs and HTTP. The race and the name
+  lookup moved to `ws_happy` (274 lines, 20 functions), as
+  `quic_happy` in erlang_quic and `hackney_happy` in hackney;
+  `ws_client` (415 lines, 25 functions) is back to URLs, options, TLS
+  and the upgrade.
+- **U4, resolved.** The test-only exports went away with the move:
+  `ws_happy` exports its helpers for the unit tests, as `quic_happy`
+  does.
+- **U5, done on the branch, contributor side only.** `CONTRIBUTING.md`
+  has a "Releases" section: contributors add a CHANGELOG line and flag
+  breaking changes; the maintainer bumps, tags and publishes. The
+  maintainer's own procedure stays out of the repository (question 7).
+
+New questions:
+
+6. **Hex plugin.** Answered: the maintainer publishes with a global
+   plugin; CI installs one to check the package builds.
+7. **Release steps.** Answered: kept out of the repository; only the
+   contributor's side is in `CONTRIBUTING.md`.
+
+Questions 3 and 5 from the first review, answered by documentation:
+
+- **3, push transports.** Supported as a first-class case.
+  `docs/features.md` says both pull and push transports are
+  supported; `docs/embedding.md` has a complete push transport example,
+  run by `ws_docs_snippets_SUITE` with data pushed before activation.
+  No push transport ships in the library: the H2 and H3 ones stay with
+  the HTTP stack.
+- **5, deflate on the server.** `ws_h1_tcp_server` does not negotiate
+  it, as intended for a reference server; `docs/embedding.md` shows
+  how an embedder does (a tested `upgrade_with_deflate/3`), and the
+  guide and features page link to it.
+
+Question 4 (why `ws_sup` exists) is still open.
+
 ## Status (2026-12-12, after the maintainer's decisions)
 
 The maintainer asked for F1 to F6 and the other doc work to be done

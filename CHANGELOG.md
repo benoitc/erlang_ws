@@ -4,6 +4,18 @@ All notable changes to this project are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Connecting to a host name that has only IPv6 addresses failed with
+  nxdomain; ws_client now looks up the name's IPv6 and IPv4 addresses
+  and races them the way erlang_quic does (Happy Eyeballs): IPv6
+  first, the next address 250 ms later or as soon as one fails, and
+  the first that connects is used. New tcp_opts option, and
+  happy_eyeballs, family and connection_attempt_delay options as in
+  erlang_quic.
+
 ## [0.6.0] - 2026-12-12
 
 ### Fixed

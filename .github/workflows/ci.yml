@@ -123,6 +123,14 @@ jobs:
       - name: Generate ex_doc HTML
         run: rebar3 ex_doc
 
+      # rebar3_hex is not a project plugin: the maintainer publishes
+      # with a global one. Install it the same way here so CI can check
+      # that the package builds.
+      - name: Install rebar3_hex
+        run: |
+          mkdir -p ~/.config/rebar3
+          echo '{plugins, [rebar3_hex]}.' > ~/.config/rebar3/rebar.config
+
       - name: Build hex tarball
         run: rebar3 hex build
 

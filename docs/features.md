@@ -8,6 +8,12 @@ Embedders supply the HTTP layer (RFC 6455 over HTTP/1.1, RFC 8441
 over HTTP/2, RFC 9220 over HTTP/3) and a transport callback that
 drives the underlying socket or stream.
 
+Both kinds of transport are supported: pull transports, which deliver
+one batch per request (the shipped `gen_tcp` and `ssl` ones), and push
+transports, which deliver data as it arrives (HTTP/2 and HTTP/3 stream
+transports such as livery's). See
+[embedding](embedding.md#writing-your-own-transport).
+
 ## RFC coverage
 
 - **RFC 6455** — full frame codec (all opcodes, masking,
@@ -72,7 +78,8 @@ drives the underlying socket or stream.
 - No reconnect / backoff / heartbeat helpers on the client. If you
   want them, wrap `ws_client:connect/2`.
 - `ws_h1_tcp_server` does not negotiate permessage-deflate; it is a
-  reference server. Embedders negotiate it as the guide shows.
+  reference server. Embedders negotiate it as
+  [embedding](embedding.md#compression-permessage-deflate) shows.
 
 ## Module map
 

@@ -26,6 +26,7 @@
 
 -export([connect/2]).
 
+
 -type url() :: binary() | string().
 -type opts() :: #{
     handler            := module(),
@@ -40,6 +41,17 @@
     timeout            => timeout(),
     max_handshake_size => pos_integer(),
     ssl_opts           => list(),
+    %% Options for the TCP socket, for ws:// and wss:// alike: a family
+    %% (`inet' or `inet6', which wins over the IPv6-first order), a
+    %% source address `{ip, Addr}', keepalive, ...
+    tcp_opts           => [gen_tcp:connect_option()],
+    %% Race the addresses of a host name (RFC 8305); `false' tries them
+    %% one after the other.
+    happy_eyeballs     => boolean(),
+    %% Resolve one family only; wins over a family in tcp_opts.
+    family             => inet | inet6 | any,
+    %% Time between two connection attempts in the race (ms).
+    connection_attempt_delay => non_neg_integer(),
     parser_opts        => map(),
     idle_timeout       => timeout(),
     close_timeout      => timeout()
@@ -48,6 +60,7 @@
 %% Default guard against a peer that feeds us bytes but never
 %% completes the 101 response — stop accumulating at 64 KiB.
 -define(DEFAULT_MAX_HANDSHAKE, 64 * 1024).
+
 
 -export_type([url/0, opts/0]).
 
@@ -118,31 +131,87 @@ with_port(Host, PortBin) ->
 %% ---------------------------------------------------------------------
 %% Dial + upgrade
 
-dial(ws, Host, Port, _Opts, Timeout) ->
-    case gen_tcp:connect(host_arg(Host), Port,
-                         [binary, {active, false}, {packet, 0}], Timeout) of
+dial(ws, Host, Port, Opts, Timeout) ->
+    case connect_tcp(Host, Port, tcp_opts(Opts), Opts, Timeout) of
         {ok, Sock} -> {ok, ws_transport_gen_tcp, Sock};
         Err -> Err
     end;
 dial(wss, Host, Port, Opts, Timeout) ->
+    %% TCP first, then TLS over that socket: the address loop and
+    %% tcp_opts apply as for ws://, and the certificate is checked
+    %% against the name in the URL (server_name_indication), not
+    %% against whichever address answered.
+    Start = erlang:monotonic_time(millisecond),
     BaseOpts = [binary, {active, false},
                 {verify, verify_peer},
                 {cacerts, public_key:cacerts_get()},
                 {server_name_indication, binary_to_list(Host)}],
-    SslOpts = merge_ssl_opts(BaseOpts, maps:get(ssl_opts, Opts, [])),
-    case ssl:connect(host_arg(Host), Port, SslOpts, Timeout) of
-        {ok, Sock} -> {ok, ws_transport_ssl, Sock};
+    {SockFromSsl, UserSsl} = lists:partition(fun socket_option/1,
+                                             maps:get(ssl_opts, Opts, [])),
+    SslOpts = merge_ssl_opts(BaseOpts, UserSsl),
+    TcpOpts = tcp_opts(Opts#{tcp_opts => SockFromSsl ++
+                                         maps:get(tcp_opts, Opts, [])}),
+    case connect_tcp(Host, Port, TcpOpts, Opts, Timeout) of
+        {ok, Tcp} ->
+            case ssl:connect(Tcp, SslOpts, remaining(Timeout, Start)) of
+                {ok, Sock} -> {ok, ws_transport_ssl, Sock};
+                Err ->
+                    _ = gen_tcp:close(Tcp),
+                    Err
+            end;
         Err -> Err
     end.
 
-%% An IP literal (v4 or v6) is passed as a parsed address tuple so the
-%% socket layer infers the right family; a hostname is resolved by name.
-host_arg(Host) ->
-    HostStr = binary_to_list(Host),
-    case inet:parse_address(HostStr) of
-        {ok, Addr}  -> Addr;
-        {error, _}  -> HostStr
+tcp_opts(Opts) ->
+    [binary, {active, false}, {packet, 0} | maps:get(tcp_opts, Opts, [])].
+
+%% The address family to resolve: the `family' option, else `inet' or
+%% `inet6' in tcp_opts or implied by a source address `{ip, Addr}'.
+%% `inet6' in ssl_opts, the workaround before tcp_opts existed, still
+%% counts.
+family(Opts) ->
+    Hints = [F || O <- maps:get(ssl_opts, Opts, []) ++
+                       maps:get(tcp_opts, Opts, []),
+                  F <- [family_hint(O)], F =/= none],
+    case {maps:get(family, Opts, any), Hints} of
+        {any, []} -> any;
+        {any, _} -> lists:last(Hints);
+        {Family, _} -> Family
     end.
+
+family_hint(inet) -> inet;
+family_hint(inet6) -> inet6;
+family_hint({ip, Addr}) when tuple_size(Addr) =:= 4 -> inet;
+family_hint({ip, Addr}) when tuple_size(Addr) =:= 8 -> inet6;
+family_hint(_) -> none.
+
+%% Options of the TCP socket itself. Before tcp_opts existed callers
+%% passed them in ssl_opts, and ssl:connect/4 applied them when it
+%% opened the socket. ssl:connect/3 on an open socket ignores them, so
+%% they move to the TCP connect. Options TLS handles itself (mode,
+%% active, packet, ...) stay in ssl_opts.
+socket_option(inet) -> true;
+socket_option(inet6) -> true;
+socket_option({Key, _}) ->
+    lists:member(Key, [ip, port, ifaddr, fd, local, netns, bind_to_device,
+                       tcp_module, inet_backend, keepalive, nodelay,
+                       linger, recbuf, sndbuf, buffer, priority, tos,
+                       tclass, ttl, reuseaddr, reuseport, delay_send,
+                       dontroute, send_timeout, send_timeout_close,
+                       high_watermark, low_watermark, show_econnreset,
+                       exit_on_close, ipv6_v6only]);
+socket_option(_) -> false.
+
+%% Resolve and race the host's addresses (ws_happy), with the family
+%% and race options taken from the connect options.
+connect_tcp(Host, Port, SockOpts, Opts, Timeout) ->
+    ws_happy:connect(Host, Port, SockOpts,
+                     #{family => family(Opts),
+                       happy_eyeballs => maps:get(happy_eyeballs, Opts, true),
+                       connection_attempt_delay =>
+                           maps:get(connection_attempt_delay, Opts,
+                                    ws_happy:default_attempt_delay())},
+                     Timeout).
 
 merge_ssl_opts(Base, User) ->
     %% Let the user override any base option.
