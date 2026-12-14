@@ -4,7 +4,7 @@ All notable changes to this project are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-14
 
 ### Fixed
 
@@ -15,6 +15,12 @@ follow [Semantic Versioning](https://semver.org/).
   the first that connects is used. New tcp_opts option, and
   happy_eyeballs, family and connection_attempt_delay options as in
   erlang_quic.
+
+### Added
+
+- Documentation for embedders: how to write a push transport (the
+  kind HTTP/2 and HTTP/3 streams use) and how a server negotiates
+  permessage-deflate, each with an example that is tested.
 
 ## [0.6.0] - 2026-12-12
 
